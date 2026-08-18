@@ -1,0 +1,56 @@
+# Dependencies
+/node_modules/
+/.bundle/
+/vendor/bundle/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Rails
+/log/*
+!/log/.keep
+/tmp/*
+!/tmp/.keep
+/storage/*
+!/storage/.keep
+/public/assets
+/public/packs
+/public/packs-test
+/public/uploads
+/config/master.key
+
+# Database
+/db/*.sqlite3
+/db/*.sqlite3-*
+
+# Frontend (Vite / Vue)
+/dist/
+*.tsbuildinfo
+.eslintcache
+
+# Test / coverage
+/coverage/
+/spec/tmp
+
+# OS / editor
+.DS_Store
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+!.vscode/*.code-snippets
+.history/
+
+# Ruby
+*.gem
+.byebug_history
+.rspec
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*

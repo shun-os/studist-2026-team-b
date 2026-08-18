@@ -1,0 +1,9 @@
+#!/usr/bin/env sh
+set -e
+
+if [ -x "/opt/homebrew/opt/ruby/bin/ruby" ]; then
+  RUBY_VERSION_SHORT="$(/opt/homebrew/opt/ruby/bin/ruby -e 'print RbConfig::CONFIG["ruby_version"]')"
+  export PATH="/opt/homebrew/opt/ruby/bin:/opt/homebrew/lib/ruby/gems/${RUBY_VERSION_SHORT}/bin:$PATH"
+fi
+
+exec env RUBY_DEBUG_OPEN=true bin/rails server -b 0.0.0.0 -p 3001
