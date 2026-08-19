@@ -30,21 +30,6 @@ const items: CreateItem[] = [
     icon: 'mdi-file-pdf-box',
     action: () => router.push('/manuals/new?source=pdf'),
   },
-  {
-    key: 'studio',
-    label: 'スタジオで作成',
-    icon: 'mdi-video-outline',
-    badge: 'NEW',
-    action: () => router.push('/manuals/new?source=studio'),
-  },
-  {
-    key: 'ai',
-    label: 'AI',
-    description: 'チャットでマニュアルを生成',
-    icon: 'ai',
-    isAi: true,
-    action: () => router.push('/manuals/ai-search'),
-  },
 ]
 
 const toggle = () => {
