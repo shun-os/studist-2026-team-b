@@ -1,5 +1,9 @@
 # AWSを用いたAI画像自動編集機能の構成案
 
+> **ステータス:** 設計レビュー中（壁打ちでPoC方針を確定、詳細は §1.5）
+> **担当:** 画像編集
+> **最終更新:** 2026-08-19
+
 ## 1. 目的
 
 マニュアル作成時に使用する画像に対して、AIが自動で以下のような編集を行う。
@@ -15,7 +19,102 @@
 
 ---
 
-## 2. 推奨構成
+## 1.5. PoC実装方針（壁打ちで確定・2026-08-19）
+
+以下2点、実装着手前の壁打ちで方針を確定した。§2以降の「推奨構成」はフルスケール構成（将来の参考）として残しつつ、**PoCでは下記の簡略構成を使う**。
+
+### (a) スタックのズレ対応：Bedrock/S3/Lambda/Sharpを使わず、既存Railsプロセス内で完結させる
+
+理由:
+
+- **クレデンシャルの実態と合っていない。** チームが受け取っているAPIキーはAnthropic直（Claude用）で、Bedrock利用には別途IAM/モデルアクセス権限が必要（検索チームの計画書 `docs/teachme_biz_chatbot_search_improvement_plan.md` §13 で同じ理由が「最大のブロッカー」と明記されている）。Claude自体がMessages APIで画像入力（vision）に対応しているため、Bedrock経由にする必然性がない。
+- **Sharpの代替はRuby側にある。** SharpはNode向けの libvips バインディング。Rubyには同じ libvips を使う `ruby-vips` があり、SVG合成・矢印/文字描画も同等にできる。Node製の別サービスを新たに立てる理由がない。
+- **S3/Lambdaは現状のアプリ構成に存在しない。** 既存アプリは Active Storage（ローカルdisk、開発時はSQLite管理）のみ。Active Storageはサービス抽象化されているため（`config/storage.yml`）、将来S3にする場合も設定変更のみで済む。PoC段階でS3を新規に組む必要はない。呼び出し頻度・規模も小さいため、Lambdaも不要（Railsのリクエスト内で同期処理すれば十分。遅ければ後から `ActiveJob`（`:async` adapter、Redis不要）に逃がす）。
+
+PoC構成:
+
+```text
+[Vue] 既存Stepの画像を選択 → 「AI編集」ボタン
+        ↓ POST /api/v1/steps/:id/annotate
+[Rails Controller]
+        ↓ 画像を base64 化してプロンプトに埋め込む
+[ImageAnnotationClient]  ← Anthropic Claude Messages API（vision入力）
+        ↓ 「どこに何を」を固定スキーマのJSONで受け取る（座標は相対座標 0〜1 に統一）
+[Rails] JSONバリデーション（相対座標が0〜1の範囲か、スキーマ通りか）
+        ↓
+[ruby-vips] SVGオーバーレイを生成 → 元画像に合成（日本語フォント注意点は §15「日本語が安定する」参照）
+        ↓
+[Active Storage] 編集後画像を保存（Stepの既存 image とは別に annotated_image として添付）
+        ↓
+[Vue] プレビュー表示 → ユーザー承認 → 確定
+```
+
+検索チームの `EmbeddingClient` / `StubEmbeddingClient`（`docs/teachme_biz_chatbot_search_improvement_plan.md` §6(c)）と同じ抽象化パターンを踏襲し、Anthropic呼び出しが確定していなくても配線だけ先に組める。
+
+```ruby
+# app/services/image_annotation_client.rb
+class ImageAnnotationClient
+  def annotate(image_data, title:, description:)
+    raise NotImplementedError
+  end
+
+  def self.default
+    StubImageAnnotationClient.new
+  end
+end
+
+# app/services/stub_image_annotation_client.rb
+# 配線確認用：固定の注釈JSONを返すだけ。精度検証には使わない（§1.5(b)のIoU評価はClaude実装で行う）
+class StubImageAnnotationClient < ImageAnnotationClient
+  def annotate(image_data, title:, description:)
+    { annotations: [
+      { type: "rectangle", x: 0.5, y: 0.3, width: 0.2, height: 0.15, label: title }
+    ] }
+  end
+end
+
+# app/services/claude_image_annotation_client.rb（本実装）
+class ClaudeImageAnnotationClient < ImageAnnotationClient
+  def annotate(image_data, title:, description:)
+    # Anthropic Messages API に画像+プロンプトを渡し、
+    # 相対座標(0-1)固定スキーマのJSONを返させる
+  end
+end
+```
+
+### (b) bbox精度の検証方法
+
+VLMは「何が写っているか」の理解は強い一方、**正確な座標を出すのは苦手**なため、実装を積み上げる前に小さな評価セットで精度を測る。
+
+1. **評価用データセットを作る（5〜10枚）**：実際に使う想定の画像（洗濯機操作など）に、人力で「正解の矢印/囲みの座標」をアノテーションしておく（ground truth）。検索チームの「query/expected をTop1/Top3で測る」評価の画像版。
+2. **プロンプトで座標系を明確に固定**：原点=左上、x=横方向・y=縦方向、すべて0〜1の相対座標に統一（§15「編集可能」にあったピクセル座標の記述は本ドキュメントでも修正済み）。出力形式（bbox形式 / point形式）も1つに決め打ちする。
+3. **定量指標で測る**：
+   - 囲み(rectangle)：生成bboxと正解bboxの **IoU（Intersection over Union）**。閾値（例: IoU > 0.5）で合格/不合格を判定
+   - 矢印・点：生成座標と正解座標の **ユークリッド距離**（正規化座標上）
+4. **目視チェックも必ず併用**：定量指標が良くても「意味的に間違った場所（正しいボタンの隣を指している等）」はあり得るため、生成画像を人間が見て ○/△/× で判定するチェックリストも回す。
+5. **失敗パターンを分類し、Rekognitionの要否を決める**：「対象物の誤認識」「座標系の解釈ミス」「重要箇所の見落とし」などにパターン分けし、精度不足なら §6 のRekognition（DetectText/DetectLabelsで物体候補を先に取得しClaudeに選ばせる形）を追加する判断材料にする。十分ならPhase2のRekognition追加はスキップする。
+
+```ruby
+# lib/tasks/annotate_eval.rake（検索チームの eval.rake と同じ形式）
+namespace :annotate do
+  task eval: :environment do
+    cases = [
+      { image: "spec/fixtures/washer_step3.jpg", expected_bbox: [0.55, 0.22, 0.22, 0.15] },
+      # ...
+    ]
+    client = ClaudeImageAnnotationClient.new
+    cases.each do |c|
+      result = client.annotate(File.read(c[:image]), title: "...", description: "...")
+      iou = calc_iou(result[:annotations].first, c[:expected_bbox])
+      puts "#{c[:image]} => IoU: #{iou.round(2)}"
+    end
+  end
+end
+```
+
+---
+
+## 2. 推奨構成（フルスケール構成・将来の参考）
 
 ```text
 元画像
@@ -603,6 +702,8 @@ Sharp
 
 Sharp/SVGによって通常の文字として描画できる。
 
+> **注意（`ruby-vips`実装時）:** SVGの`<text>`はOSにインストールされたフォントを参照して描画するため、環境に日本語フォントが無いと文字化け（豆腐 `□□□`）になる。`font-family`に明示的に日本語対応フォント（例: Noto Sans JP）を指定し、開発環境・本番環境の両方にそのフォントが入っていることを確認する。
+
 ### 編集可能
 
 注釈情報をJSONとして保存しておけば、
@@ -611,10 +712,12 @@ Sharp/SVGによって通常の文字として描画できる。
 {
   "type": "text",
   "text": "ここを押す",
-  "x": 300,
-  "y": 100
+  "x": 0.31,
+  "y": 0.14
 }
 ```
+
+（座標系は §1.5 で統一した通り、画像サイズによらない相対座標 0〜1。ピクセル座標は使わない）
 
 のように後から変更できる。
 
