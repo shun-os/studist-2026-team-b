@@ -41,7 +41,7 @@ Embedding（クエリをベクトル化）
 - 各ステップのタイトル
 - 各ステップの説明文
 
-対応モデルは既存の Manual / Step / Tag。`manuals_controller` の構造と一致。
+対応モデルは既存の Manual / Step / Tag。`ManualsController`（`app/controllers/api/v1/manuals_controller.rb`）の構造と一致。
 
 ## 3. 実装タスク
 
