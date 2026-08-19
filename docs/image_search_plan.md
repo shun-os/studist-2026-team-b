@@ -66,7 +66,7 @@
 Claude（vision）で画像を説明文に変換
    例: 「洗濯機の柔軟剤投入口」
     ↓
-既存のテキスト検索（ManualSearchService）
+既存のテキスト検索（ManualTextSearcher 経由）
     ↓
 Top3のマニュアルを返す
 ```
@@ -90,7 +90,7 @@ Top3のマニュアルを返す
 [ImageDescriptionClient]  ← Anthropic Claude Messages API（vision入力）
         ↓ 画像の内容を検索クエリ用のテキストに変換
         例: 「洗濯機の柔軟剤投入口」「操作パネルのボタン」
-[ManualSearchService]     ← 検索チーム実装のテキスト検索をそのまま呼び出す
+[ManualTextSearcher]      ← Fallback/Vector実装を差し替え可能な形で呼び出す（§5参照）
         ↓ 類似度Top3を取得
 [Rails] 検索結果 + 抽出したテキスト（デバッグ・説明用）をJSONで返す
         ↓
@@ -103,10 +103,83 @@ Top3のマニュアルを返す
 
 ## 5. 依存関係（重要）
 
-本機能は **検索チームの `ManualSearchService`（テキストベクトル検索）が実装済みであることを前提**にしている。現時点（2026-08-19）ではテキスト検索自体もまだ実装中のため、以下のいずれかで進める。
+当初案は検索チームの `ManualSearchService`（テキストベクトル検索）に直接依存する設計だったが、これには2つの問題がある。
 
-- **配線確認**: 検索チームの `EmbeddingClient` と同じ考え方で `StubManualSearchService`（固定のマニュアルを返すだけ）を使い、画像→テキスト抽出の部分だけ先に検証する
-- テキスト検索の実装が揃い次第、本物の `ManualSearchService` に差し替える
+- `ManualSearchService` という名前は、まだmainにマージされていないドラフト文書（検索チームの草案）から借りてきたもので、クラス名・メソッドシグネチャとも未確定
+- 検索チームの実装が終わらないと、画像検索側は何も動かせない（単一障害点になっている）
+
+そこで、**自前の抽象化インターフェースで包む**＋**他チーム非依存で動くフォールバック**を用意し、依存を「必須」から「あれば精度が上がる」に弱める。
+
+### (a) 自前のインターフェースで検索チームの実装を包む（アダプタパターン）
+
+`ManualSearchService` を直接呼ばず、画像検索機能が所有する小さいインターフェースを間に挟む。検索チームのクラス名・引数が変わっても、修正はアダプタ1ファイルだけで済む。
+
+```ruby
+# app/services/manual_text_searcher.rb
+# 画像検索機能が「テキストで検索する」ために必要とする最小限の契約。
+# 検索チームの実装が確定するまで、この形は画像検索側で決めてよい。
+class ManualTextSearcher
+  def search(query, top_k: 3)
+    raise NotImplementedError
+  end
+
+  def self.default
+    FallbackManualTextSearcher.new
+  end
+end
+
+# app/services/vector_manual_text_searcher.rb
+# 検索チームの ManualSearchService（実際のクラス名・シグネチャは要確認）を
+# ManualTextSearcher のインターフェースに変換するだけの薄いラッパー
+class VectorManualTextSearcher < ManualTextSearcher
+  def search(query, top_k: 3)
+    ManualSearchService.new.search(query, top_k: top_k) # 実際の呼び出し方は確認後に合わせる
+  end
+end
+```
+
+### (b) 他チーム非依存で動くフォールバック実装
+
+検索チームの実装が間に合わなくてもPoCとして動くよう、ベクトル検索を使わず、Manual/Stepのタイトル・説明文への単純なキーワードマッチで代替する実装を用意する。
+
+```ruby
+# app/services/fallback_manual_text_searcher.rb
+# ベクトル検索チームの実装を待たずに動く簡易版。
+# 精度は粗いが「写真→テキスト→検索結果」のパイプライン全体をデモ・評価できる。
+class FallbackManualTextSearcher < ManualTextSearcher
+  def search(query, top_k: 3)
+    keywords = query.split(/[\s、。]/).reject(&:blank?)
+    Manual.all.map { |m|
+      text = [m.title, m.description, *m.steps.map(&:title), *m.steps.map(&:description)].join("\n")
+      score = keywords.count { |k| text.include?(k) }
+      { manual: m, score: score }
+    }.select { |r| r[:score] > 0 }
+     .sort_by { |r| -r[:score] }
+     .first(top_k)
+  end
+end
+```
+
+段階はこうなる。
+
+```text
+Stub（配線確認）
+   ↓
+Fallback（キーワードマッチ・自前で完結・いつでも動く）
+   ↓
+Vector（検索チームの本実装が来たら VectorManualTextSearcher に差し替え）
+```
+
+### (c) 検索チームに確認すべきインターフェース契約
+
+早めに合意しておくべき項目。
+
+- メソッド名・引数: `search(query, top_k:)` でよいか、クエリはStringか
+- 返り値の形: `{manual:, score:}` のような配列か
+- 前提条件: `embed_all` のようなバッチ処理が事前に走っている必要があるか、未実行時は空配列を返すのかエラーになるのか
+- 名前空間・配置場所: `app/services/manual_search_service.rb` で確定か
+
+### 画像→テキスト抽出部分
 
 ```ruby
 # app/services/image_description_client.rb
@@ -142,7 +215,7 @@ end
 # POST /api/v1/manuals/image_search
 def image_search
   description = ImageDescriptionClient.default.describe(params[:image].read)
-  results = ManualSearchService.new.search(description, top_k: 3)
+  results = ManualTextSearcher.default.search(description, top_k: 3)
   render json: {
     extracted_text: description,
     results: results.map { |r| { id: r[:manual].id, title: r[:manual].title, similarity: r[:score] } }
@@ -158,7 +231,7 @@ end
 
 1. 評価用の写真セットを用意する（5〜10枚。実際にマニュアル化されている対象を撮影）
 2. 各写真に「期待するマニュアル」を人力でラベル付けする（ground truth）
-3. `ImageDescriptionClient` → `ManualSearchService` のパイプラインを通し、Top1/Top3 Accuracyを計測する
+3. `ImageDescriptionClient` → `ManualTextSearcher`（まずは`FallbackManualTextSearcher`、検索チームの実装が来たら`VectorManualTextSearcher`）のパイプラインを通し、Top1/Top3 Accuracyを計測する
 4. 失敗した場合、原因を「画像からのテキスト抽出が悪い」のか「テキスト検索自体の精度が悪い」のかで切り分ける（抽出結果 `extracted_text` をログに残しておくと切り分けやすい）
 
 ```ruby
@@ -170,7 +243,7 @@ namespace :image_search do
       # ...
     ]
     description_client = ImageDescriptionClient.default
-    search_service = ManualSearchService.new
+    search_service = ManualTextSearcher.default
     top1 = top3 = 0
     cases.each do |c|
       text = description_client.describe(File.read(c[:image]))
@@ -206,6 +279,6 @@ end
 
 ## 8. 懸念点
 
-- **検索チームの実装状況に依存する**：`ManualSearchService` が未完成のうちはStubで配線確認までしかできない
+- **検索チームの実装状況への依存は§5で緩和済み**：`FallbackManualTextSearcher`によりStub以上・検索チーム実装未満の精度でPoC全体を動かせる。ただし`VectorManualTextSearcher`へ差し替える際は§5(c)のインターフェース契約を検索チームと事前合意しておく必要がある
 - **画像→テキスト変換で情報が失われる**：色・形の類似性はテキスト化すると失われやすい。抽出テキストの質が検索精度の上限を決める
 - **曖昧な写真での精度**：同じような見た目の部品が複数のマニュアルにまたがる場合、テキスト抽出だけでは区別が難しい可能性がある（評価セットにこのケースを含めて検証する）
