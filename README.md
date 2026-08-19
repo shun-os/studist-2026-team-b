@@ -40,11 +40,23 @@ AI に完成画像を再生成させず、判断（Bedrock）と描画（Sharp�
 
 ```bash
 bin/setup          # 初回
-bin/dev            # API とフロントを同時起動
+npm run dev        # API とフロントを同時起動（推奨）
+# または
+bin/dev            # foreman 利用時
 ```
 
-- フロント: Vite（`npm run dev:frontend`）
-- API: Rails（`bin/dev-api` / `Procfile.dev`）
+- フロント: http://localhost:3000（Vite）
+- API: http://localhost:3001（Rails）
+
+起動直後にログが出ます。表示されない場合は古いプロセスを停止してから再起動してください:
+
+```bash
+npm run dev
+# うまくいかない場合
+lsof -ti :3000,:3001 | xargs kill 2>/dev/null
+rm -f tmp/pids/server.pid
+npm run dev
+```
 
 ## ドキュメント
 

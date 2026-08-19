@@ -1,0 +1,29 @@
+#!/usr/bin/env sh
+
+echo "=> Starting development servers..."
+echo "   Frontend: http://localhost:3000"
+echo "   API:      http://localhost:3001"
+echo ""
+
+# 古いプロセスを停止
+for port in 3000 3001; do
+  pids="$(lsof -ti :"$port" 2>/dev/null || true)"
+  if [ -n "$pids" ]; then
+    echo "=> Stopping stale process on port $port"
+    echo "$pids" | xargs kill 2>/dev/null || true
+  fi
+done
+
+rm -f tmp/pids/server.pid
+sleep 1
+
+cleanup() {
+  trap - INT TERM EXIT
+  kill 0 2>/dev/null || true
+}
+
+trap cleanup INT TERM EXIT
+
+bin/dev-frontend &
+bin/dev-api &
+wait

@@ -1,9 +1,24 @@
 #!/usr/bin/env sh
 set -e
 
+echo "=> Starting Rails API on http://localhost:3001 ..."
+
 if [ -x "/opt/homebrew/opt/ruby/bin/ruby" ]; then
   RUBY_VERSION_SHORT="$(/opt/homebrew/opt/ruby/bin/ruby -e 'print RbConfig::CONFIG["ruby_version"]')"
   export PATH="/opt/homebrew/opt/ruby/bin:/opt/homebrew/lib/ruby/gems/${RUBY_VERSION_SHORT}/bin:$PATH"
 fi
 
-exec env RUBY_DEBUG_OPEN=true bin/rails server -b 0.0.0.0 -p 3001
+PID_FILE="tmp/pids/server.pid"
+if [ -f "$PID_FILE" ]; then
+  OLD_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
+  if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
+    echo "=> Rails is already running (pid: $OLD_PID). Skipping API start."
+    echo "=> Stop it with: kill $OLD_PID"
+    exit 0
+  fi
+
+  echo "=> Removing stale pid file (pid: ${OLD_PID:-unknown})"
+  rm -f "$PID_FILE"
+fi
+
+exec env RUBY_DEBUG_OPEN=false bin/rails server -b 0.0.0.0 -p 3001

@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "run-p dev:api dev:frontend",
-    "dev:frontend": "vite",
+    "dev": "bin/dev-all",
+    "dev:frontend": "bin/dev-frontend",
     "dev:api": "bin/dev-api",
     "build": "run-p type-check \"build-only {@}\" --",
     "preview": "vite preview",
