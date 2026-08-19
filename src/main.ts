@@ -2,6 +2,7 @@ import { createApp } from 'vue'
 
 import App from './App.vue'
 import router from './router'
+import './assets/teachme-biz.css'
 
 // Vuetify
 import 'vuetify/styles'
@@ -17,7 +18,21 @@ const vuetify = createVuetify({
   directives,
   icons: {
     defaultSet: 'mdi',
-  }
+  },
+  theme: {
+    defaultTheme: 'teachmeBiz',
+    themes: {
+      teachmeBiz: {
+        colors: {
+          primary: '#2f6fed',
+          secondary: '#1c2541',
+          success: '#3cb371',
+          background: '#f5f6f8',
+          surface: '#ffffff',
+        },
+      },
+    },
+  },
 })
 
 const app = createApp(App)

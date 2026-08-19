@@ -1,27 +1,37 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import HomeView from '@/views/HomeView.vue'
 import ManualListView from '@/views/ManualListView.vue'
 import ManualView from '@/views/ManualView.vue'
 import ManualEditView from '@/views/ManualEditView.vue'
 import ManualNewView from '@/views/ManualNewView.vue'
+import AiSearchView from '@/views/AiSearchView.vue'
+import PlaceholderView from '@/views/PlaceholderView.vue'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     {
       path: '/',
-      name: 'home',
-      component: HomeView,
+      redirect: '/manuals/ai-search',
     },
     {
-      path: '/manuals',
-      name: 'manual-list',
-      component: ManualListView,
+      path: '/manuals/ai-search',
+      name: 'ai-search',
+      component: AiSearchView,
     },
+    { path: '/manuals/folders', component: PlaceholderView },
+    { path: '/manuals/new-arrivals', component: PlaceholderView },
+    { path: '/manuals/recent', component: PlaceholderView },
+    { path: '/manuals/bookmarks', component: PlaceholderView },
+    { path: '/manuals/backup', component: PlaceholderView },
     {
       path: '/manuals/new',
       name: 'manual-new',
       component: ManualNewView,
+    },
+    {
+      path: '/manuals/:id/edit',
+      name: 'manual-edit',
+      component: ManualEditView,
     },
     {
       path: '/manuals/:id',
@@ -29,10 +39,15 @@ const router = createRouter({
       component: ManualView,
     },
     {
-      path: '/manuals/:id/edit',
-      name: 'manual-edit',
-      component: ManualEditView,
-    }
+      path: '/manuals',
+      name: 'manual-list',
+      component: ManualListView,
+    },
+    { path: '/portal', component: PlaceholderView },
+    { path: '/training', component: PlaceholderView },
+    { path: '/workflow/request', component: PlaceholderView },
+    { path: '/workflow/approve', component: PlaceholderView },
+    { path: '/reports', component: PlaceholderView },
   ],
 })
 

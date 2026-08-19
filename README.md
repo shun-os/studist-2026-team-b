@@ -1,5 +1,5 @@
 # team-b
-動画からマニュアルを作る体験を起点に、作成後の画像編集とマニュアル更新を AI で補助する機能を検討・実装します。
+動画からマニュアルを作る体験を起点に、作成後の画像編集とマニュアル更新を AI で補助する機能を検討・実装します。UI は Teachme Biz のデザイン・操作感に寄せます。
 
 ## 技術スタック
 
@@ -54,10 +54,20 @@ bin/dev            # foreman 利用時
 ```bash
 npm run dev
 # うまくいかない場合
-lsof -ti :3000,:3001 | xargs kill 2>/dev/null
+lsof -ti :3000 | xargs kill 2>/dev/null
+lsof -ti :3001 | xargs kill 2>/dev/null
 rm -f tmp/pids/server.pid
 npm run dev
 ```
+
+## Issue
+
+| # | タイトル | 備考 |
+|---|---------|------|
+| 4 | Teachme Biz デザインへの寄せ | **先に着手**（#2, #3, #5 の前提） |
+| 2 | 動画アップロードからステップ自動生成 | |
+| 3 | AI による画像・サムネイル自動編集 | |
+| 5 | ベクトル検索チャットボット（マニュアル検索） | Phase 1: ベクトル検索のみ |
 
 ## ドキュメント
 
@@ -65,3 +75,4 @@ npm run dev
 |---|---|
 | `docs/meeting/pair_work_meeting_minutes_2026-08-18-13:00.md` | 2026/08/18 ペアワーク議事録 |
 | `docs/ Image-Editing.md` | AI 画像自動編集の構成案 |
+| `docs/teachme_biz_chatbot_vector_search_plan.md` | チャットボット／ベクトル検索の実装方針 |

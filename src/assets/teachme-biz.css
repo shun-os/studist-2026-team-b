@@ -1,0 +1,189 @@
+:root {
+  /* Color */
+  --tmb-navy: #1a2332;
+  --tmb-navy-hover: #232f42;
+  --tmb-navy-active: #2c3a50;
+  --tmb-green: #2e9e44;
+  --tmb-green-hover: #268a3a;
+  --tmb-blue: #2563eb;
+  --tmb-blue-hover: #1d4ed8;
+  --tmb-blue-soft: #eff6ff;
+  --tmb-blue-link: #2563eb;
+  --tmb-yellow: #f59e0b;
+  --tmb-yellow-soft: #fffbeb;
+  --tmb-bg: #f4f6f9;
+  --tmb-surface: #ffffff;
+  --tmb-border: #e2e8f0;
+  --tmb-border-light: #eef2f6;
+  --tmb-text: #0f172a;
+  --tmb-text-secondary: #64748b;
+  --tmb-text-muted: #94a3b8;
+  --tmb-table-header-bg: #f8fafc;
+
+  /* Layout */
+  --tmb-sidebar-width: 240px;
+  --tmb-sidebar-collapsed: 60px;
+  --tmb-header-height: 52px;
+  --tmb-page-padding-x: 28px;
+  --tmb-page-padding-y: 20px;
+  --tmb-content-max: none;
+
+  /* Sizing */
+  --tmb-control-height: 40px;
+  --tmb-control-height-lg: 44px;
+  --tmb-icon-btn: 40px;
+  --tmb-thumb-w: 96px;
+  --tmb-thumb-h: 72px;
+  --tmb-row-height: 96px;
+  --tmb-checkbox: 18px;
+
+  /* Radius & shadow */
+  --tmb-radius-sm: 6px;
+  --tmb-radius-md: 8px;
+  --tmb-radius-lg: 12px;
+  --tmb-radius-pill: 999px;
+  --tmb-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --tmb-shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08);
+  --tmb-shadow-lg: 0 8px 24px rgba(15, 23, 42, 0.1);
+
+  /* Motion */
+  --tmb-ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --tmb-duration: 0.18s;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 15px;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
+  font-family:
+    'Inter',
+    'Hiragino Sans',
+    'Hiragino Kaku Gothic ProN',
+    'Noto Sans JP',
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  color: var(--tmb-text);
+  background: var(--tmb-bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button {
+  font-family: inherit;
+}
+
+.tmb-checkbox {
+  width: var(--tmb-checkbox);
+  height: var(--tmb-checkbox);
+  margin: 0;
+  accent-color: var(--tmb-blue);
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+.tmb-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tmb-icon-btn);
+  height: var(--tmb-icon-btn);
+  padding: 0;
+  border: none;
+  border-radius: var(--tmb-radius-sm);
+  background: transparent;
+  color: var(--tmb-text-secondary);
+  cursor: pointer;
+  transition: background var(--tmb-duration) var(--tmb-ease), color var(--tmb-duration) var(--tmb-ease);
+}
+
+.tmb-icon-btn:hover {
+  background: var(--tmb-border-light);
+  color: var(--tmb-text);
+}
+
+.tmb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: var(--tmb-control-height);
+  padding: 0 18px;
+  border-radius: var(--tmb-radius-sm);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--tmb-duration) var(--tmb-ease),
+    border-color var(--tmb-duration) var(--tmb-ease),
+    box-shadow var(--tmb-duration) var(--tmb-ease);
+}
+
+.tmb-btn--primary {
+  border: none;
+  background: var(--tmb-green);
+  color: #fff;
+  box-shadow: var(--tmb-shadow-sm);
+}
+
+.tmb-btn--primary:hover {
+  background: var(--tmb-green-hover);
+}
+
+.tmb-btn--outline {
+  border: 1px solid var(--tmb-border);
+  background: var(--tmb-surface);
+  color: var(--tmb-text-secondary);
+}
+
+.tmb-btn--outline:hover {
+  background: var(--tmb-table-header-bg);
+  color: var(--tmb-text);
+}
+
+.tmb-page {
+  min-height: calc(100vh - var(--tmb-header-height));
+  background: var(--tmb-surface);
+}
+
+.tmb-page__inner {
+  width: 100%;
+  max-width: var(--tmb-content-max);
+  margin: 0;
+  padding: var(--tmb-page-padding-y) var(--tmb-page-padding-x) 48px;
+}
+
+.tmb-page__breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 16px;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--tmb-text-muted);
+}
+
+.tmb-page__breadcrumb-current {
+  color: var(--tmb-text);
+  font-weight: 500;
+}

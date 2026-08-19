@@ -6,41 +6,16 @@ import { getManual, type Manual } from '@/api/manuals'
 const route = useRoute()
 const router = useRouter()
 
-
 const manual = ref<Manual | null>(null)
-const expandedSteps = ref<number[]>([])
 const loading = ref(true)
-
-// ステップの展開/折りたたみ
-const toggleStep = (stepId: number) => {
-  const index = expandedSteps.value.indexOf(stepId)
-  if (index > -1) {
-    expandedSteps.value.splice(index, 1)
-  } else {
-    expandedSteps.value.push(stepId)
-  }
-}
-
-const isStepExpanded = (stepId: number) => {
-  return expandedSteps.value.includes(stepId)
-}
-
-// パンくずリスト用
-const breadcrumbs = computed(() => [
-  { title: 'ホーム', disabled: false, to: '/' },
-  { title: manual.value?.title || '', disabled: true }
-])
+const showToc = ref(false)
+const actionMessage = ref('')
 
 onMounted(async () => {
-  const manualId = route.params.id as string
   loading.value = true
   try {
-    manual.value = await getManual(manualId)
-    // 最初のステップは展開しておく
-    const firstStep = manual.value.steps[0]
-    if (firstStep?.id) {
-      expandedSteps.value.push(firstStep.id)
-    }
+    const id = route.params.id as string
+    manual.value = await getManual(id)
   } catch (error) {
     console.error('Failed to load manual:', error)
   } finally {
@@ -48,183 +23,952 @@ onMounted(async () => {
   }
 })
 
-const goBack = () => {
-  router.push('/')
+const folderName = computed(() => manual.value?.tags[0]?.name ?? '未分類')
+
+const formatDateTime = (dateStr?: string): string => {
+  if (!dateStr) return ''
+  const date = new Date(dateStr)
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  const h = String(date.getHours()).padStart(2, '0')
+  const min = String(date.getMinutes()).padStart(2, '0')
+  return `${y}/${m}/${d} ${h}:${min}`
 }
 
-const shareManual = () => {
-  // 共有機能（後で実装）
-  console.log('Share manual:', manual.value?.id)
+const sortedSteps = computed(() => {
+  if (!manual.value) return []
+  return [...manual.value.steps].sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+})
+
+const showToast = (message: string) => {
+  actionMessage.value = message
+  setTimeout(() => {
+    actionMessage.value = ''
+  }, 2000)
 }
 
-const editManual = () => {
-  router.push(`/manuals/${manual.value?.id}/edit`)
+const goBack = () => router.push('/manuals')
+
+const editManual = () => router.push(`/manuals/${manual.value?.id}/edit`)
+
+const copyTitleAndUrl = async () => {
+  if (!manual.value) return
+  const text = `${manual.value.title}\n${window.location.href}`
+  await navigator.clipboard.writeText(text)
+  showToast('タイトルとURLをコピーしました')
+}
+
+const scrollToStep = (index: number) => {
+  const el = document.getElementById(`step-${index}`)
+  el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  showToc.value = false
 }
 </script>
 
 <template>
-  <v-container class="pa-0" fluid>
+  <div class="manual-reader">
     <!-- ローディング -->
-    <v-container v-if="loading" class="text-center py-8">
-      <v-progress-circular indeterminate color="primary" />
-    </v-container>
-
-    <!-- メインコンテンツ -->
-    <div v-else-if="manual">
-      <!-- ヘッダー画像 -->
-      <v-img
-        :src="manual.thumbnail_url || 'https://picsum.photos/800/400?random=1'"
-        height="300"
-        cover
-        class="mb-4"
-      >
-        <v-container class="fill-height">
-          <v-row align="end">
-            <v-col>
-              <h1 class="text-h3 text-white font-weight-bold">{{ manual.title }}</h1>
-            </v-col>
-          </v-row>
-        </v-container>
-      </v-img>
-
-      <v-container>
-        <!-- パンくずリスト -->
-        <v-breadcrumbs :items="breadcrumbs" class="px-0">
-          <template v-slot:divider>
-            <v-icon icon="mdi-chevron-right"></v-icon>
-          </template>
-        </v-breadcrumbs>
-
-        <v-row>
-          <!-- メインコンテンツ -->
-          <v-col cols="12" md="8">
-            <!-- 概要 -->
-            <v-card class="mb-4" elevation="0">
-              <v-card-text>
-                <p class="text-body-1">{{ manual.description }}</p>
-                
-                <!-- メタ情報 -->
-                <v-row class="mt-4">
-                  <v-col cols="auto">
-                    <v-chip size="small" prepend-icon="mdi-calendar">
-                      更新日: {{ manual.updated_at ? new Date(manual.updated_at).toLocaleDateString('ja-JP') : '' }}
-                    </v-chip>
-                  </v-col>
-                  <v-col cols="auto">
-                    <v-chip size="small" prepend-icon="mdi-file-document-multiple-outline">
-                      {{ manual.steps.length }}ステップ
-                    </v-chip>
-                  </v-col>
-                </v-row>
-
-                <!-- タグ -->
-                <div class="mt-3">
-                  <v-chip
-                    v-for="tag in manual.tags"
-                    :key="tag.id"
-                    size="small"
-                    class="mr-2"
-                    color="primary"
-                    variant="outlined"
-                  >
-                    {{ tag.name }}
-                  </v-chip>
-                </div>
-              </v-card-text>
-            </v-card>
-
-            <!-- ステップ一覧 -->
-            <h2 class="text-h5 mb-4">手順</h2>
-            <v-expansion-panels
-              v-model="expandedSteps"
-              multiple
-              variant="accordion"
-            >
-              <v-expansion-panel
-                v-for="(step, index) in manual.steps"
-                :key="step.id"
-                :value="step.id"
-              >
-                <v-expansion-panel-title>
-                  <div class="d-flex align-center">
-                    <v-avatar
-                      color="primary"
-                      size="32"
-                      class="mr-3"
-                    >
-                      {{ index + 1 }}
-                    </v-avatar>
-                    <span class="text-h6">{{ step.title }}</span>
-                  </div>
-                </v-expansion-panel-title>
-                <v-expansion-panel-text>
-                  <div class="pt-4">
-                    <p class="mb-4">{{ step.description }}</p>
-                    
-                    <!-- ステップ画像 -->
-                    <v-img
-                      v-if="step.image_url"
-                      :src="step.image_url"
-                      class="mb-4 rounded"
-                      max-height="400"
-                      contain
-                    />
-                  </div>
-                </v-expansion-panel-text>
-              </v-expansion-panel>
-            </v-expansion-panels>
-          </v-col>
-
-          <!-- サイドバー -->
-          <v-col cols="12" md="4">
-            <!-- アクションボタン -->
-            <v-card class="mb-4">
-              <v-card-text>
-                <v-btn
-                  color="primary"
-                  block
-                  prepend-icon="mdi-pencil"
-                  @click="editManual"
-                  class="mb-2"
-                >
-                  編集する
-                </v-btn>
-                <v-btn
-                  variant="outlined"
-                  block
-                  prepend-icon="mdi-share-variant"
-                  @click="shareManual"
-                >
-                  共有する
-                </v-btn>
-              </v-card-text>
-            </v-card>
-
-            <!-- 目次 -->
-            <v-card>
-              <v-card-title class="text-h6">目次</v-card-title>
-              <v-list density="compact">
-                <v-list-item
-                  v-for="(step, index) in manual.steps"
-                  :key="step.id ?? index"
-                  @click="() => {
-                    if (step.id !== undefined && !isStepExpanded(step.id)) {
-                      toggleStep(step.id)
-                    }
-                  }"
-                >
-                  <template v-slot:prepend>
-                    <span class="text-caption mr-2">{{ index + 1 }}.</span>
-                  </template>
-                  <v-list-item-title class="text-body-2">
-                    {{ step.title }}
-                  </v-list-item-title>
-                </v-list-item>
-              </v-list>
-            </v-card>
-          </v-col>
-        </v-row>
-      </v-container>
+    <div v-if="loading" class="manual-reader__loading">
+      <v-progress-circular indeterminate color="primary" size="32" />
     </div>
-  </v-container>
+
+    <template v-else-if="manual">
+      <!-- トップバー -->
+      <header class="manual-reader__topbar">
+        <div class="manual-reader__topbar-left">
+          <button type="button" class="manual-reader__icon-btn" aria-label="戻る" @click="goBack">
+            <v-icon icon="mdi-arrow-left" size="20" />
+          </button>
+          <button type="button" class="manual-reader__icon-btn" aria-label="メニュー">
+            <v-icon icon="mdi-dots-horizontal" size="20" />
+          </button>
+          <nav class="manual-reader__breadcrumb" aria-label="パンくず">
+            <v-icon icon="mdi-chevron-right" size="14" color="#9e9e9e" />
+            <span>{{ folderName }}</span>
+          </nav>
+        </div>
+        <div class="manual-reader__topbar-right">
+          <button type="button" class="manual-reader__text-btn">
+            <v-icon icon="mdi-web" size="16" />
+            Language
+            <v-icon icon="mdi-chevron-down" size="14" />
+          </button>
+          <button type="button" class="manual-reader__icon-btn" aria-label="レポート">
+            <v-icon icon="mdi-chart-line" size="18" />
+          </button>
+          <button type="button" class="manual-reader__outline-btn">
+            <v-icon icon="mdi-play-box-outline" size="16" />
+            スライドショー
+          </button>
+          <button type="button" class="manual-reader__outline-btn">
+            <v-icon icon="mdi-qrcode" size="16" />
+            QRコード出力
+          </button>
+          <button type="button" class="manual-reader__icon-btn" aria-label="その他">
+            <v-icon icon="mdi-dots-vertical" size="18" />
+          </button>
+        </div>
+      </header>
+
+      <!-- アクションバー -->
+      <div class="manual-reader__actions">
+        <button type="button" class="manual-reader__action" @click="editManual">
+          <v-icon icon="mdi-pencil-outline" size="20" />
+          <span>編集</span>
+        </button>
+        <button type="button" class="manual-reader__action">
+          <v-icon icon="mdi-content-copy" size="20" />
+          <span>複製</span>
+        </button>
+      </div>
+
+      <!-- タイトルセクション -->
+      <section class="manual-reader__header">
+        <h1 class="manual-reader__title">{{ manual.title }}</h1>
+        <div class="manual-reader__meta-row">
+          <div class="manual-reader__meta">
+            <span class="manual-reader__meta-label">最終更新</span>
+            <div class="manual-reader__avatar">
+              <v-icon icon="mdi-account" size="16" color="#9e9e9e" />
+            </div>
+            <span class="manual-reader__meta-user">グループ管理者</span>
+            <span class="manual-reader__meta-date">{{ formatDateTime(manual.updated_at) }}</span>
+          </div>
+          <button type="button" class="manual-reader__copy-link" @click="copyTitleAndUrl">
+            <v-icon icon="mdi-link-variant" size="14" />
+            タイトルとURLをコピー
+          </button>
+        </div>
+      </section>
+
+      <!-- イントロ -->
+      <section class="manual-reader__intro">
+        <div class="manual-reader__intro-image">
+          <img
+            v-if="manual.thumbnail_url"
+            :src="manual.thumbnail_url"
+            :alt="manual.title"
+          />
+          <div v-else class="manual-reader__intro-placeholder">
+            <v-icon icon="mdi-image-outline" size="48" color="#ccc" />
+          </div>
+        </div>
+        <div class="manual-reader__intro-text">
+          <p>{{ manual.description }}</p>
+          <div v-if="manual.tags.length > 0" class="manual-reader__links">
+            <h3>リンク</h3>
+            <a href="#" class="manual-reader__link-item" @click.prevent>
+              <v-icon icon="mdi-link-variant" size="14" />
+              {{ manual.title }}
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <!-- ステップエリア -->
+      <section class="manual-reader__steps-area">
+        <!-- 目次ボタン -->
+        <button
+          type="button"
+          class="manual-reader__toc-btn"
+          :class="{ open: showToc }"
+          @click="showToc = !showToc"
+        >
+          <v-icon icon="mdi-format-list-bulleted" size="16" />
+          目次
+        </button>
+
+        <!-- 目次パネル -->
+        <div v-if="showToc" class="manual-reader__toc-panel">
+          <button
+            v-for="(step, index) in sortedSteps"
+            :key="step.id ?? index"
+            type="button"
+            class="manual-reader__toc-item"
+            @click="scrollToStep(index)"
+          >
+            <span class="manual-reader__toc-num">STEP {{ index + 1 }}</span>
+            {{ step.title }}
+          </button>
+        </div>
+
+        <!-- ステップ一覧 -->
+        <div class="manual-reader__steps">
+          <div
+            v-for="(step, index) in sortedSteps"
+            :id="`step-${index}`"
+            :key="step.id ?? index"
+            class="manual-reader__step"
+          >
+            <!-- タイムライン -->
+            <div class="manual-reader__timeline">
+              <div class="manual-reader__step-badge">
+                <span class="manual-reader__step-badge-label">STEP</span>
+                <span class="manual-reader__step-badge-num">{{ index + 1 }}</span>
+              </div>
+            </div>
+
+            <!-- ステップカード -->
+            <div class="manual-reader__step-card">
+              <h2 class="manual-reader__step-title">{{ step.title }}</h2>
+              <div class="manual-reader__step-body">
+                <div class="manual-reader__step-image">
+                  <img
+                    v-if="step.image_url"
+                    :src="step.image_url"
+                    :alt="step.title"
+                  />
+                  <div v-else class="manual-reader__step-image-placeholder">
+                    <v-icon icon="mdi-image-outline" size="40" color="#ccc" />
+                  </div>
+                </div>
+                <div class="manual-reader__step-desc">
+                  <p>{{ step.description }}</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div v-if="actionMessage" class="manual-reader__toast">{{ actionMessage }}</div>
+
+      <!-- フッター -->
+      <footer class="manual-reader__footer">
+        Copyright 2013 - 2026 Studist Corporation. All Rights Reserved.
+      </footer>
+    </template>
+  </div>
 </template>
+
+<style scoped>
+.manual-reader {
+  min-height: 100vh;
+  background: var(--tmb-surface);
+}
+
+.manual-reader__loading {
+  display: flex;
+  justify-content: center;
+  padding: 120px 0;
+}
+
+/* Top bar */
+.manual-reader__topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--tmb-header-height);
+  padding: 0 20px;
+  border-bottom: 1px solid var(--tmb-border-light);
+  background: var(--tmb-surface);
+}
+
+.manual-reader__topbar-left,
+.manual-reader__topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.manual-reader__breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--tmb-text-secondary);
+  margin-left: 4px;
+}
+
+.manual-reader__icon-btn {
+  width: var(--tmb-icon-btn);
+  height: var(--tmb-icon-btn);
+  border: none;
+  background: transparent;
+  border-radius: var(--tmb-radius-sm);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--tmb-text-secondary);
+  transition: background var(--tmb-duration) var(--tmb-ease);
+}
+
+.manual-reader__icon-btn:hover {
+  background: var(--tmb-border-light);
+}
+
+.manual-reader__text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--tmb-control-height);
+  padding: 0 10px;
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  color: var(--tmb-text-secondary);
+  cursor: pointer;
+  border-radius: var(--tmb-radius-sm);
+  transition: background var(--tmb-duration) var(--tmb-ease);
+}
+
+.manual-reader__text-btn:hover {
+  background: var(--tmb-border-light);
+}
+
+.manual-reader__outline-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--tmb-control-height);
+  padding: 0 12px;
+  border: 1px solid var(--tmb-border);
+  border-radius: var(--tmb-radius-sm);
+  background: var(--tmb-surface);
+  font-size: 12px;
+  color: var(--tmb-text);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--tmb-duration) var(--tmb-ease);
+}
+
+.manual-reader__outline-btn:hover {
+  background: var(--tmb-table-header-bg);
+}
+
+/* Action bar */
+.manual-reader__actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--tmb-border-light);
+  background: var(--tmb-surface);
+}
+
+.manual-reader__action {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: var(--tmb-text-secondary);
+  padding: 6px 10px;
+  border-radius: var(--tmb-radius-sm);
+  min-width: 68px;
+  transition: background var(--tmb-duration) var(--tmb-ease), color var(--tmb-duration) var(--tmb-ease);
+}
+
+.manual-reader__action span {
+  font-size: 11px;
+}
+
+.manual-reader__action:hover {
+  background: var(--tmb-border-light);
+  color: var(--tmb-text);
+}
+
+.manual-reader__action.active {
+  color: var(--tmb-blue);
+}
+
+.manual-reader__action.active span {
+  font-weight: 600;
+}
+
+/* Header */
+.manual-reader__header {
+  padding: 28px 32px 24px;
+  max-width: var(--tmb-content-max);
+  margin: 0 auto;
+}
+
+.manual-reader__title {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--tmb-text);
+  margin: 0 0 16px;
+  line-height: 1.4;
+}
+
+.manual-reader__meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.manual-reader__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--tmb-text-secondary);
+}
+
+.manual-reader__meta-label {
+  color: var(--tmb-text-muted);
+}
+
+.manual-reader__avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #e0e0e0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.manual-reader__meta-user {
+  color: var(--tmb-text);
+}
+
+.manual-reader__copy-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  color: var(--tmb-blue-link);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.manual-reader__copy-link:hover {
+  text-decoration: underline;
+}
+
+/* Intro */
+.manual-reader__intro {
+  display: flex;
+  gap: 32px;
+  padding: 0 32px 40px;
+  max-width: var(--tmb-content-max);
+  margin: 0 auto;
+}
+
+.manual-reader__intro-image {
+  width: 320px;
+  flex-shrink: 0;
+}
+
+.manual-reader__intro-image img {
+  width: 100%;
+  border-radius: var(--tmb-radius-md);
+  display: block;
+}
+
+.manual-reader__intro-placeholder {
+  width: 100%;
+  height: 220px;
+  background: var(--tmb-border-light);
+  border-radius: var(--tmb-radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.manual-reader__intro-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.manual-reader__intro-text p {
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--tmb-text);
+  margin: 0 0 24px;
+}
+
+.manual-reader__links h3 {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0 0 8px;
+  color: var(--tmb-text);
+}
+
+.manual-reader__link-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--tmb-blue-link);
+}
+
+.manual-reader__link-item:hover {
+  text-decoration: underline;
+}
+
+/* Steps area */
+.manual-reader__steps-area {
+  position: relative;
+  background: var(--tmb-bg);
+  padding: 40px 32px 48px;
+  min-height: 400px;
+}
+
+.manual-reader__toc-btn {
+  position: fixed;
+  left: 24px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--tmb-control-height);
+  padding: 0 14px;
+  border: 1px solid var(--tmb-border);
+  border-radius: var(--tmb-radius-pill);
+  background: var(--tmb-surface);
+  font-size: 12px;
+  color: var(--tmb-text);
+  cursor: pointer;
+  box-shadow: var(--tmb-shadow-md);
+}
+
+.manual-reader__toc-btn.open {
+  background: var(--tmb-navy);
+  color: #fff;
+  border-color: var(--tmb-navy);
+}
+
+.manual-reader__toc-panel {
+  position: fixed;
+  left: 24px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 11;
+  width: 280px;
+  max-height: 400px;
+  overflow-y: auto;
+  background: var(--tmb-surface);
+  border: 1px solid var(--tmb-border);
+  border-radius: var(--tmb-radius-md);
+  box-shadow: var(--tmb-shadow-lg);
+  padding: 8px 0;
+  margin-left: 100px;
+}
+
+.manual-reader__toc-item {
+  display: block;
+  width: 100%;
+  padding: 10px 16px;
+  border: none;
+  background: transparent;
+  text-align: left;
+  font-size: 12px;
+  color: var(--tmb-text);
+  cursor: pointer;
+  line-height: 1.5;
+}
+
+.manual-reader__toc-item:hover {
+  background: var(--tmb-border-light);
+}
+
+.manual-reader__toc-num {
+  display: block;
+  font-size: 10px;
+  color: var(--tmb-text-muted);
+  margin-bottom: 2px;
+}
+
+.manual-reader__steps {
+  max-width: 900px;
+  margin: 0 auto;
+}
+
+.manual-reader__step {
+  display: flex;
+  gap: 0;
+  margin-bottom: 32px;
+}
+
+.manual-reader__timeline {
+  width: 72px;
+  flex-shrink: 0;
+  display: flex;
+  justify-content: center;
+  position: relative;
+}
+
+.manual-reader__timeline::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: -32px;
+  left: 50%;
+  width: 2px;
+  background: #c5cae9;
+  transform: translateX(-50%);
+}
+
+.manual-reader__step:last-child .manual-reader__timeline::before {
+  bottom: 0;
+}
+
+.manual-reader__step-badge {
+  position: relative;
+  z-index: 1;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: #505766;
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 16px;
+  box-shadow: 2px 0 0 #f0f2f5;
+}
+
+.manual-reader__step-badge::after {
+  content: '';
+  position: absolute;
+  right: -8px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 6px solid transparent;
+  border-left-color: #505766;
+}
+
+.manual-reader__step-badge-label {
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  line-height: 1;
+}
+
+.manual-reader__step-badge-num {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.manual-reader__step-card {
+  flex: 1;
+  background: var(--tmb-surface);
+  border-radius: var(--tmb-radius-md);
+  box-shadow: var(--tmb-shadow-sm);
+  border: 1px solid var(--tmb-border-light);
+  padding: 24px 28px;
+  min-width: 0;
+}
+
+.manual-reader__step-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--tmb-text);
+  margin: 0 0 20px;
+  line-height: 1.5;
+}
+
+.manual-reader__step-body {
+  display: flex;
+  gap: 24px;
+}
+
+.manual-reader__step-image {
+  width: 50%;
+  flex-shrink: 0;
+}
+
+.manual-reader__step-image img {
+  width: 100%;
+  border-radius: 4px;
+  display: block;
+}
+
+.manual-reader__step-image-placeholder {
+  width: 100%;
+  height: 200px;
+  background: #f5f5f5;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.manual-reader__step-desc {
+  flex: 1;
+  min-width: 0;
+}
+
+.manual-reader__step-desc p {
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--tmb-text);
+  margin: 0;
+}
+
+.manual-reader__step-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+  padding-top: 12px;
+}
+
+.manual-reader__step-comment {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  color: var(--tmb-text-muted);
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 4px;
+}
+
+.manual-reader__step-comment:hover {
+  background: #f5f5f5;
+  color: var(--tmb-text-secondary);
+}
+
+.manual-reader__step-comment-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--tmb-radius-pill);
+  background: var(--tmb-blue-soft);
+  color: var(--tmb-blue);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* Comment section */
+.manual-reader__comment-section {
+  max-width: 900px;
+  margin: 24px auto 0;
+  padding-top: 8px;
+}
+
+.manual-reader__comment-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.manual-reader__comment-item {
+  padding: 14px 16px;
+  background: var(--tmb-surface);
+  border: 1px solid var(--tmb-border-light);
+  border-radius: var(--tmb-radius-md);
+}
+
+.manual-reader__comment-item-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.manual-reader__comment-author {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.manual-reader__comment-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--tmb-border-light);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--tmb-text-muted);
+  flex-shrink: 0;
+}
+
+.manual-reader__comment-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tmb-text);
+}
+
+.manual-reader__comment-date {
+  font-size: 12px;
+  color: var(--tmb-text-muted);
+}
+
+.manual-reader__comment-delete {
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  color: var(--tmb-text-muted);
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: var(--tmb-radius-sm);
+}
+
+.manual-reader__comment-delete:hover {
+  color: #dc2626;
+  background: #fef2f2;
+}
+
+.manual-reader__comment-step {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--tmb-blue);
+  font-weight: 500;
+}
+
+.manual-reader__comment-body {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--tmb-text);
+  white-space: pre-wrap;
+}
+
+.manual-reader__comment-empty {
+  margin: 0 0 16px;
+  font-size: 13px;
+  color: var(--tmb-text-muted);
+}
+
+.manual-reader__toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100;
+  padding: 10px 20px;
+  background: var(--tmb-navy);
+  color: #fff;
+  font-size: 13px;
+  border-radius: var(--tmb-radius-pill);
+  box-shadow: var(--tmb-shadow-lg);
+  pointer-events: none;
+}
+
+.manual-reader__comment-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--tmb-text);
+  margin-bottom: 12px;
+}
+
+.manual-reader__comment-input {
+  width: 100%;
+  padding: 14px 16px;
+  border: 1px solid var(--tmb-border);
+  border-radius: var(--tmb-radius-sm);
+  background: var(--tmb-surface);
+  font-size: 13px;
+  font-family: inherit;
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+}
+
+.manual-reader__comment-input::placeholder {
+  color: var(--tmb-text-muted);
+}
+
+.manual-reader__comment-input:focus {
+  border-color: var(--tmb-blue);
+}
+
+.manual-reader__comment-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.manual-reader__comment-clear {
+  border: none;
+  background: transparent;
+  font-size: 13px;
+  color: var(--tmb-blue-link);
+  cursor: pointer;
+  padding: 6px 12px;
+}
+
+.manual-reader__comment-submit {
+  height: var(--tmb-control-height);
+  padding: 0 20px;
+  border: none;
+  border-radius: var(--tmb-radius-sm);
+  background: var(--tmb-border);
+  font-size: 13px;
+  color: #fff;
+  cursor: pointer;
+}
+
+.manual-reader__comment-submit:not(:disabled) {
+  background: var(--tmb-blue);
+  cursor: pointer;
+}
+
+.manual-reader__comment-submit:disabled {
+  cursor: default;
+}
+
+/* Footer */
+.manual-reader__footer {
+  background: var(--tmb-navy);
+  color: rgba(255, 255, 255, 0.7);
+  text-align: center;
+  font-size: 11px;
+  padding: 16px;
+}
+
+@media (max-width: 768px) {
+  .manual-reader__header,
+  .manual-reader__intro {
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+
+  .manual-reader__intro {
+    flex-direction: column;
+  }
+
+  .manual-reader__intro-image {
+    width: 100%;
+  }
+
+  .manual-reader__steps-area {
+    padding: 24px 16px;
+  }
+
+  .manual-reader__step-body {
+    flex-direction: column;
+  }
+
+  .manual-reader__step-image {
+    width: 100%;
+  }
+
+  .manual-reader__topbar-right .manual-reader__outline-btn {
+    display: none;
+  }
+
+  .manual-reader__toc-btn {
+    left: 8px;
+  }
+}
+</style>

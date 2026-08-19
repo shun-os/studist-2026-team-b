@@ -1,0 +1,608 @@
+<script setup lang="ts">
+import { ref, nextTick, computed } from 'vue'
+import AiAtomIcon from '@/components/AiAtomIcon.vue'
+import { getManuals, type ManualSummary } from '@/api/manuals'
+
+interface StructuredField {
+  label: string
+  value: string
+}
+
+interface StructuredAnswer {
+  referenceDate: string
+  intro: string
+  fields: StructuredField[]
+  stepsTitle: string
+  steps: string[]
+}
+
+interface ChatMessage {
+  id: string
+  role: 'user' | 'assistant'
+  text?: string
+  notFound?: boolean
+  structured?: StructuredAnswer
+}
+
+const query = ref('')
+const sending = ref(false)
+const messages = ref<ChatMessage[]>([])
+const messagesRef = ref<HTMLElement | null>(null)
+const manuals = ref<ManualSummary[]>([])
+
+const hasMessages = computed(() => messages.value.length > 0)
+
+const roomCheckAnswer: StructuredAnswer = {
+  referenceDate: '2023-11-21',
+  intro: 'ルームチェックについて説明します。',
+  fields: [
+    { label: '所要時間', value: '10分' },
+    { label: '目的', value: '客室のクオリティ担保' },
+    { label: '内容', value: '清掃完了後の客室最終チェック' },
+    {
+      label: '重要事項',
+      value: '清掃のやり直しが必要な場合は、13時までにフロントの清掃担当に指示してください。',
+    },
+  ],
+  stepsTitle: '手順',
+  steps: [
+    '入室前',
+    'ノックを4回する（コンコン、コンコンと2回ずつ）',
+    '室内に客がいないことを確認する',
+  ],
+}
+
+const scrollToBottom = async () => {
+  await nextTick()
+  if (messagesRef.value) {
+    messagesRef.value.scrollTop = messagesRef.value.scrollHeight
+  }
+}
+
+const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+
+const findManualMatch = (text: string): ManualSummary | undefined => {
+  const q = text.toLowerCase()
+  return manuals.value.find(
+    (m) =>
+      m.title.toLowerCase().includes(q) ||
+      m.description.toLowerCase().includes(q) ||
+      m.tags.some((t) => t.name.toLowerCase().includes(q)),
+  )
+}
+
+const buildStructuredFromManual = (manual: ManualSummary): StructuredAnswer => {
+  const date = new Date(manual.updated_at).toISOString().slice(0, 10)
+  return {
+    referenceDate: date,
+    intro: `${manual.title}について説明します。`,
+    fields: [
+      { label: '概要', value: manual.description || '説明は登録されていません。' },
+      { label: 'フォルダ', value: manual.tags[0]?.name ?? '未分類' },
+      { label: 'ステップ数', value: `${manual.step_count}件` },
+    ],
+    stepsTitle: '関連マニュアル',
+    steps: [manual.title, '詳細はマニュアルページをご確認ください。'],
+  }
+}
+
+const generateReply = (text: string): Omit<ChatMessage, 'id' | 'role'> => {
+  const normalized = text.trim()
+
+  if (/ルームチェック|room\s*check/i.test(normalized)) {
+    return { structured: roomCheckAnswer }
+  }
+
+  if (/部屋.*清掃|清掃.*部屋|部屋の清掃/.test(normalized)) {
+    return { notFound: true, text: '申し訳ありません。該当する情報が見つかりませんでした。' }
+  }
+
+  const matched = findManualMatch(normalized)
+  if (matched) {
+    return { structured: buildStructuredFromManual(matched) }
+  }
+
+  return {
+    notFound: true,
+    text: '申し訳ありません。該当する情報が見つかりませんでした。',
+  }
+}
+
+const submit = async () => {
+  const text = query.value.trim()
+  if (!text || sending.value) return
+
+  messages.value.push({ id: uid(), role: 'user', text })
+  query.value = ''
+  sending.value = true
+  await scrollToBottom()
+
+  await new Promise((r) => setTimeout(r, 600))
+
+  const reply = generateReply(text)
+  messages.value.push({ id: uid(), role: 'assistant', ...reply })
+  sending.value = false
+  await scrollToBottom()
+}
+
+const askAnother = () => {
+  query.value = ''
+  nextTick(() => {
+    const el = document.querySelector<HTMLTextAreaElement>('.ai-chat__input')
+    el?.focus()
+  })
+}
+
+const init = async () => {
+  try {
+    manuals.value = await getManuals()
+  } catch {
+    manuals.value = []
+  }
+}
+
+init()
+</script>
+
+<template>
+  <div class="ai-chat" :class="{ 'ai-chat--active': hasMessages }">
+    <!-- 初期画面（未入力時） -->
+    <div v-if="!hasMessages" class="ai-chat__landing">
+      <AiAtomIcon :size="72" class="ai-chat__landing-icon" />
+      <p class="ai-chat__landing-text">マニュアルを調べて、ご質問にお答えします。</p>
+
+      <div class="ai-chat__landing-input-wrap">
+        <input
+          v-model="query"
+          type="text"
+          class="ai-chat__landing-input"
+          placeholder="例：店舗のオープン準備チェックリストを教えて"
+          @keydown.enter.prevent="submit"
+        />
+        <button
+          type="button"
+          class="ai-chat__landing-submit"
+          :disabled="!query.trim() || sending"
+          aria-label="送信"
+          @click="submit"
+        >
+          <v-icon icon="mdi-arrow-up" size="18" color="white" />
+        </button>
+      </div>
+
+      <p class="ai-chat__landing-disclaimer">
+        AIの回答は不正確な情報を表示することがあるため、必要に応じて公式資料やマニュアルをご確認ください。
+      </p>
+    </div>
+
+    <!-- 会話画面 -->
+    <template v-else>
+      <div ref="messagesRef" class="ai-chat__messages">
+      <template v-for="msg in messages" :key="msg.id">
+        <!-- ユーザー -->
+        <div v-if="msg.role === 'user'" class="ai-chat__row ai-chat__row--user">
+          <div class="ai-chat__bubble ai-chat__bubble--user">{{ msg.text }}</div>
+          <span class="ai-chat__avatar ai-chat__avatar--user">
+            <v-icon icon="mdi-account" size="18" color="#94a3b8" />
+          </span>
+        </div>
+
+        <!-- AI -->
+        <div v-else class="ai-chat__row ai-chat__row--ai">
+          <span class="ai-chat__avatar ai-chat__avatar--ai">
+            <img src="/icon.png" alt="" width="28" height="28" />
+          </span>
+
+          <div class="ai-chat__bubble ai-chat__bubble--ai">
+            <!-- 見つからない -->
+            <p v-if="msg.notFound" class="ai-chat__not-found">{{ msg.text }}</p>
+
+            <!-- 構造化回答 -->
+            <template v-else-if="msg.structured">
+              <p class="ai-chat__ref-note">
+                参考情報は {{ msg.structured.referenceDate }} 時点のものを含みます
+                {{ msg.structured.intro }}
+              </p>
+
+              <dl class="ai-chat__fields">
+                <div v-for="field in msg.structured.fields" :key="field.label" class="ai-chat__field">
+                  <dt>{{ field.label }}</dt>
+                  <dd>{{ field.value }}</dd>
+                </div>
+              </dl>
+
+              <div class="ai-chat__steps">
+                <p class="ai-chat__steps-title">{{ msg.structured.stepsTitle }}:</p>
+                <ol>
+                  <li v-for="(step, i) in msg.structured.steps" :key="i">{{ step }}</li>
+                </ol>
+              </div>
+
+              <button type="button" class="ai-chat__another" @click="askAnother">
+                <v-icon icon="mdi-refresh" size="16" />
+                別の質問をする
+              </button>
+            </template>
+          </div>
+        </div>
+      </template>
+
+      <div v-if="sending" class="ai-chat__row ai-chat__row--ai">
+        <span class="ai-chat__avatar ai-chat__avatar--ai">
+          <img src="/icon.png" alt="" width="28" height="28" />
+        </span>
+        <div class="ai-chat__bubble ai-chat__bubble--ai ai-chat__typing">
+          <span /><span /><span />
+        </div>
+      </div>
+      </div>
+
+      <!-- 入力欄 -->
+      <div class="ai-chat__composer">
+        <div class="ai-chat__input-wrap">
+          <textarea
+            v-model="query"
+            class="ai-chat__input"
+            rows="1"
+            placeholder="追加の質問を入力してください"
+            @keydown.enter.exact.prevent="submit"
+          />
+          <button
+            type="button"
+            class="ai-chat__submit"
+            :disabled="!query.trim() || sending"
+            aria-label="送信"
+            @click="submit"
+          >
+            <v-icon icon="mdi-arrow-up" size="18" color="white" />
+          </button>
+        </div>
+        <p class="ai-chat__disclaimer">
+          AIの回答は不正確な情報を表示することがあるため、必要に応じて公式資料やマニュアルをご確認ください。
+        </p>
+      </div>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.ai-chat {
+  height: calc(100vh - var(--tmb-header-height));
+  background: #f0f2f5;
+}
+
+.ai-chat--active {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 初期画面 */
+.ai-chat__landing {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100%;
+  padding: 40px 24px;
+  text-align: center;
+}
+
+.ai-chat__landing-icon {
+  margin-bottom: 20px;
+}
+
+.ai-chat__landing-text {
+  margin: 0 0 28px;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--tmb-text);
+}
+
+.ai-chat__landing-input-wrap {
+  position: relative;
+  width: 100%;
+  max-width: 640px;
+  margin-bottom: 16px;
+}
+
+.ai-chat__landing-input {
+  width: 100%;
+  height: 52px;
+  padding: 0 52px 0 18px;
+  border: 2px solid var(--tmb-blue);
+  border-radius: var(--tmb-radius-md);
+  background: var(--tmb-surface);
+  font-size: 14px;
+  font-family: inherit;
+  color: var(--tmb-text);
+  outline: none;
+  box-shadow: var(--tmb-shadow-sm);
+}
+
+.ai-chat__landing-input::placeholder {
+  color: var(--tmb-text-muted);
+}
+
+.ai-chat__landing-input:focus {
+  box-shadow: 0 0 0 3px var(--tmb-blue-soft);
+}
+
+.ai-chat__landing-submit {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 50%;
+  background: var(--tmb-blue);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity var(--tmb-duration) var(--tmb-ease);
+}
+
+.ai-chat__landing-submit:disabled {
+  background: #cbd5e1;
+  cursor: default;
+}
+
+.ai-chat__landing-disclaimer {
+  max-width: 520px;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--tmb-text-muted);
+}
+
+.ai-chat__messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 32px 24px 24px;
+}
+
+.ai-chat__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: 820px;
+  margin: 0 auto 20px;
+}
+
+.ai-chat__row--user {
+  justify-content: flex-end;
+}
+
+.ai-chat__row--ai {
+  justify-content: flex-start;
+}
+
+.ai-chat__avatar {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.ai-chat__avatar--user {
+  background: #e2e8f0;
+  order: 2;
+}
+
+.ai-chat__avatar--ai {
+  background: var(--tmb-navy);
+  padding: 4px;
+}
+
+.ai-chat__avatar--ai img {
+  border-radius: 50%;
+}
+
+.ai-chat__bubble {
+  max-width: 72%;
+  padding: 14px 18px;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--tmb-text);
+}
+
+.ai-chat__bubble--user {
+  background: var(--tmb-surface);
+  border: 1px solid var(--tmb-border-light);
+  box-shadow: var(--tmb-shadow-sm);
+}
+
+.ai-chat__bubble--ai {
+  background: var(--tmb-surface);
+  border: 1px solid var(--tmb-border-light);
+  box-shadow: var(--tmb-shadow-sm);
+  padding: 18px 20px;
+  flex: 1;
+  max-width: 640px;
+}
+
+.ai-chat__not-found {
+  margin: 0;
+}
+
+.ai-chat__ref-note {
+  margin: 0 0 16px;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--tmb-text);
+}
+
+.ai-chat__fields {
+  margin: 0 0 16px;
+}
+
+.ai-chat__field {
+  display: grid;
+  grid-template-columns: 100px 1fr;
+  gap: 8px 16px;
+  margin-bottom: 8px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.ai-chat__field dt {
+  font-weight: 600;
+  color: var(--tmb-text);
+}
+
+.ai-chat__field dd {
+  margin: 0;
+  color: var(--tmb-text);
+}
+
+.ai-chat__steps-title {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ai-chat__steps ol {
+  margin: 0 0 16px;
+  padding-left: 20px;
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.ai-chat__steps li {
+  margin-bottom: 4px;
+}
+
+.ai-chat__another {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: 1px solid var(--tmb-border);
+  border-radius: var(--tmb-radius-pill);
+  background: var(--tmb-surface);
+  font-size: 13px;
+  color: var(--tmb-text-secondary);
+  cursor: pointer;
+  transition: background var(--tmb-duration) var(--tmb-ease);
+}
+
+.ai-chat__another:hover {
+  background: var(--tmb-table-header-bg);
+  color: var(--tmb-text);
+}
+
+.ai-chat__typing {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 16px 20px;
+}
+
+.ai-chat__typing span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tmb-text-muted);
+  animation: typing 1.2s infinite ease-in-out;
+}
+
+.ai-chat__typing span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.ai-chat__typing span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes typing {
+  0%,
+  80%,
+  100% {
+    opacity: 0.3;
+    transform: scale(0.85);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.ai-chat__composer {
+  flex-shrink: 0;
+  padding: 16px 24px 20px;
+  background: #f0f2f5;
+  border-top: 1px solid var(--tmb-border-light);
+}
+
+.ai-chat__input-wrap {
+  position: relative;
+  max-width: 820px;
+  margin: 0 auto;
+}
+
+.ai-chat__input {
+  width: 100%;
+  min-height: 48px;
+  max-height: 120px;
+  padding: 12px 52px 12px 16px;
+  border: 1px solid var(--tmb-border);
+  border-radius: var(--tmb-radius-md);
+  background: var(--tmb-surface);
+  font-size: 14px;
+  font-family: inherit;
+  color: var(--tmb-text);
+  line-height: 1.5;
+  resize: none;
+  outline: none;
+  box-shadow: var(--tmb-shadow-sm);
+}
+
+.ai-chat__input::placeholder {
+  color: var(--tmb-text-muted);
+}
+
+.ai-chat__input:focus {
+  border-color: var(--tmb-blue);
+}
+
+.ai-chat__submit {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 50%;
+  background: #cbd5e1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background var(--tmb-duration) var(--tmb-ease);
+}
+
+.ai-chat__submit:not(:disabled) {
+  background: var(--tmb-navy);
+}
+
+.ai-chat__submit:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ai-chat__disclaimer {
+  max-width: 820px;
+  margin: 10px auto 0;
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--tmb-text-muted);
+  text-align: center;
+}
+</style>

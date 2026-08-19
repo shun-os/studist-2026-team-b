@@ -1,43 +1,67 @@
 <script setup lang="ts">
-import { useRouter } from 'vue-router'
+import { computed } from 'vue'
+import { useRoute } from 'vue-router'
+import AppSidebar from '@/components/AppSidebar.vue'
+import AppHeader from '@/components/AppHeader.vue'
 
-const router = useRouter()
+const route = useRoute()
 
-const goHome = () => {
-  router.push('/')
-}
-
-const goToManualList = () => {
-  router.push('/manuals')
-}
-
-const goToManualNew = () => {
-  router.push('/manuals/new')
-}
+// マニュアル閲覧・編集は専用フルスクリーンレイアウト
+const isFullPageView = computed(
+  () =>
+    route.name === 'manual' ||
+    route.name === 'manual-edit' ||
+    route.name === 'manual-new',
+)
 </script>
 
 <template>
-  <v-app>
-    <v-app-bar color="primary" flat>
-      <v-app-bar-title class="cursor-pointer" @click="goHome">
-        <v-icon class="mr-2">mdi-book-open-variant</v-icon>
-        Awesome Manual
-      </v-app-bar-title>
-      
-      <template v-slot:append>
-        <v-btn icon="mdi-magnify" @click="goToManualList" />
-        <v-btn icon="mdi-plus" @click="goToManualNew" />
-      </template>
-    </v-app-bar>
-
-    <v-main>
+  <v-app class="tmb-app">
+    <div v-if="isFullPageView" class="tmb-fullpage-layout">
       <router-view />
-    </v-main>
+    </div>
+    <div v-else class="tmb-layout">
+      <AppHeader />
+      <div class="tmb-body">
+        <AppSidebar />
+        <main class="tmb-content">
+          <router-view />
+        </main>
+      </div>
+    </div>
   </v-app>
 </template>
 
 <style scoped>
-.cursor-pointer {
-  cursor: pointer;
+.tmb-app {
+  background: var(--tmb-bg) !important;
+}
+
+:deep(.v-application__wrap) {
+  min-height: 100vh;
+}
+
+.tmb-layout {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.tmb-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.tmb-content {
+  flex: 1;
+  overflow: auto;
+  background: var(--tmb-bg);
+  min-width: 0;
+}
+
+.tmb-fullpage-layout {
+  min-height: 100vh;
 }
 </style>
