@@ -277,7 +277,7 @@ end
 
 ### 注意点
 
-- APIキーは環境変数（`ENV["ANTHROPIC_API_KEY"]` / BedrockはAWS認証情報）。コード直書き禁止、`.env` は `.gitignore` 済みを確認。
+- APIキー/認証情報は環境変数で管理（例：Claude は `ENV["ANTHROPIC_API_KEY"]`、Voyage は `ENV["VOYAGE_API_KEY"]`、Bedrock は AWS 認証情報）。コード直書き禁止、`.env` は `.gitignore` 済みを確認。
 - `input_type` / `api_version` はモデルごとに異なる（例：Rerank は `api_version: 2`）。実装時に各モデルのドキュメントを確認。
 - Stub のベクトルは意味を持たないので、手順7では精度の数字は見ない（配線が通ることだけ確認）。
 
