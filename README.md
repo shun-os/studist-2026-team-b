@@ -39,6 +39,7 @@ AI に完成画像を再生成させず、判断（Bedrock）と描画（Sharp�
 ## 起動方法
 
 ```bash
+nvm use            # Node 22（.nvmrc）。Node 24 では Vite が起動しない場合あり
 bin/setup          # 初回
 npm run dev        # API とフロントを同時起動（推奨）
 # または
