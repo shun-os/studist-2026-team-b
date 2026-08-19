@@ -1,21 +1,37 @@
 <script setup lang="ts">
-import { onMounted, ref, computed } from 'vue'
+import { onMounted, ref, computed, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getManual, type Manual } from '@/api/manuals'
+import {
+  getEngagement,
+  toggleBookmark,
+  toggleGoodJob,
+  createComment,
+  deleteComment,
+  type Comment,
+  type Engagement,
+} from '@/api/engagement'
 
 const route = useRoute()
 const router = useRouter()
 
 const manual = ref<Manual | null>(null)
+const engagement = ref<Engagement | null>(null)
 const loading = ref(true)
 const showToc = ref(false)
+const commentText = ref('')
+const commentStepId = ref<number | null>(null)
+const submitting = ref(false)
 const actionMessage = ref('')
+const commentSectionRef = ref<HTMLElement | null>(null)
 
 onMounted(async () => {
   loading.value = true
   try {
     const id = route.params.id as string
-    manual.value = await getManual(id)
+    const [manualData, engagementData] = await Promise.all([getManual(id), getEngagement(id)])
+    manual.value = manualData
+    engagement.value = engagementData
   } catch (error) {
     console.error('Failed to load manual:', error)
   } finally {
@@ -41,6 +57,19 @@ const sortedSteps = computed(() => {
   return [...manual.value.steps].sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
 })
 
+const comments = computed(() => engagement.value?.comments ?? [])
+const bookmarked = computed(() => engagement.value?.bookmarked ?? false)
+const goodJobCount = computed(() => engagement.value?.good_job_count ?? 0)
+const goodJobByMe = computed(() => engagement.value?.good_job_by_me ?? false)
+
+const commentPlaceholder = computed(() => {
+  if (commentStepId.value) {
+    const step = sortedSteps.value.find((s) => s.id === commentStepId.value)
+    return step ? `STEP「${step.title}」へのコメント（200文字以内）` : 'コメントを入力（200文字以内）'
+  }
+  return 'コメントを入力（200文字以内）'
+})
+
 const showToast = (message: string) => {
   actionMessage.value = message
   setTimeout(() => {
@@ -63,6 +92,74 @@ const scrollToStep = (index: number) => {
   const el = document.getElementById(`step-${index}`)
   el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   showToc.value = false
+}
+
+const scrollToComments = (stepId?: number) => {
+  commentStepId.value = stepId ?? null
+  nextTick(() => {
+    commentSectionRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  })
+}
+
+const handleToggleBookmark = async () => {
+  if (!manual.value || !engagement.value) return
+  try {
+    const result = await toggleBookmark(manual.value.id)
+    engagement.value.bookmarked = result.bookmarked
+    showToast(result.bookmarked ? 'ブックマークに追加しました' : 'ブックマークを解除しました')
+  } catch {
+    showToast('ブックマークの更新に失敗しました')
+  }
+}
+
+const handleToggleGoodJob = async () => {
+  if (!manual.value || !engagement.value) return
+  try {
+    const result = await toggleGoodJob(manual.value.id)
+    engagement.value.good_job_by_me = result.good_job_by_me
+    engagement.value.good_job_count = result.good_job_count
+  } catch {
+    showToast('グッジョブの更新に失敗しました')
+  }
+}
+
+const submitComment = async () => {
+  if (!manual.value || !engagement.value || !commentText.value.trim()) return
+  submitting.value = true
+  try {
+    const comment = await createComment(manual.value.id, commentText.value.trim(), commentStepId.value)
+    engagement.value.comments.unshift(comment)
+    engagement.value.comment_count = engagement.value.comments.length
+    commentText.value = ''
+    commentStepId.value = null
+    showToast('コメントを投稿しました')
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : 'コメントの投稿に失敗しました')
+  } finally {
+    submitting.value = false
+  }
+}
+
+const removeComment = async (comment: Comment) => {
+  if (!manual.value || !engagement.value) return
+  try {
+    await deleteComment(manual.value.id, comment.id)
+    engagement.value.comments = engagement.value.comments.filter((c) => c.id !== comment.id)
+    engagement.value.comment_count = engagement.value.comments.length
+    showToast('コメントを削除しました')
+  } catch {
+    showToast('コメントの削除に失敗しました')
+  }
+}
+
+const clearComment = () => {
+  commentText.value = ''
+  commentStepId.value = null
+}
+
+const stepCommentCount = (stepId?: number): number => {
+  if (!stepId) return 0
+  return comments.value.filter((c) => c.step_id === stepId).length
 }
 </script>
 
@@ -113,6 +210,28 @@ const scrollToStep = (index: number) => {
 
       <!-- アクションバー -->
       <div class="manual-reader__actions">
+        <button
+          type="button"
+          class="manual-reader__action"
+          :class="{ active: bookmarked }"
+          @click="handleToggleBookmark"
+        >
+          <v-icon :icon="bookmarked ? 'mdi-bookmark' : 'mdi-bookmark-outline'" size="20" />
+          <span>ブックマーク</span>
+        </button>
+        <button
+          type="button"
+          class="manual-reader__action"
+          :class="{ active: goodJobByMe }"
+          @click="handleToggleGoodJob"
+        >
+          <v-icon :icon="goodJobByMe ? 'mdi-thumb-up' : 'mdi-thumb-up-outline'" size="20" />
+          <span>グッジョブ{{ goodJobCount > 0 ? ` ${goodJobCount}` : '' }}</span>
+        </button>
+        <button type="button" class="manual-reader__action" @click="scrollToComments()">
+          <v-icon icon="mdi-comment-outline" size="20" />
+          <span>コメント{{ comments.length > 0 ? ` ${comments.length}` : '' }}</span>
+        </button>
         <button type="button" class="manual-reader__action" @click="editManual">
           <v-icon icon="mdi-pencil-outline" size="20" />
           <span>編集</span>
@@ -227,7 +346,77 @@ const scrollToStep = (index: number) => {
                   <p>{{ step.description }}</p>
                 </div>
               </div>
+              <div class="manual-reader__step-footer">
+                <button
+                  type="button"
+                  class="manual-reader__step-comment"
+                  @click="scrollToComments(step.id)"
+                >
+                  <v-icon icon="mdi-comment-outline" size="16" />
+                  コメント
+                  <span v-if="stepCommentCount(step.id) > 0" class="manual-reader__step-comment-count">
+                    {{ stepCommentCount(step.id) }}
+                  </span>
+                </button>
+              </div>
             </div>
+          </div>
+        </div>
+
+        <!-- コメント -->
+        <div ref="commentSectionRef" class="manual-reader__comment-section">
+          <div class="manual-reader__comment-header">
+            <v-icon icon="mdi-comment-outline" size="18" />
+            <span>コメント（{{ comments.length }}）</span>
+          </div>
+
+          <div v-if="comments.length > 0" class="manual-reader__comment-list">
+            <article v-for="comment in comments" :key="comment.id" class="manual-reader__comment-item">
+              <div class="manual-reader__comment-item-header">
+                <div class="manual-reader__comment-author">
+                  <span class="manual-reader__comment-avatar">
+                    <v-icon icon="mdi-account" size="14" />
+                  </span>
+                  <span class="manual-reader__comment-name">{{ comment.author_name }}</span>
+                  <span class="manual-reader__comment-date">{{ formatDateTime(comment.created_at) }}</span>
+                </div>
+                <button
+                  v-if="comment.is_mine"
+                  type="button"
+                  class="manual-reader__comment-delete"
+                  @click="removeComment(comment)"
+                >
+                  削除
+                </button>
+              </div>
+              <p v-if="comment.step_title" class="manual-reader__comment-step">
+                STEP: {{ comment.step_title }}
+              </p>
+              <p class="manual-reader__comment-body">{{ comment.body }}</p>
+            </article>
+          </div>
+
+          <p v-else class="manual-reader__comment-empty">まだコメントはありません</p>
+
+          <textarea
+            v-model="commentText"
+            class="manual-reader__comment-input"
+            rows="4"
+            :placeholder="commentPlaceholder"
+            maxlength="200"
+          />
+          <div class="manual-reader__comment-actions">
+            <button type="button" class="manual-reader__comment-clear" @click="clearComment">
+              クリア
+            </button>
+            <button
+              type="button"
+              class="manual-reader__comment-submit"
+              :disabled="!commentText.trim() || submitting"
+              @click="submitComment"
+            >
+              {{ submitting ? '投稿中...' : '投稿' }}
+            </button>
           </div>
         </div>
       </section>

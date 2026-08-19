@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2025_08_12_023810) do
+ActiveRecord::Schema[8.1].define(version: 2025_08_19_000001) do
   create_table "active_storage_attachments", force: :cascade do |t|
     t.bigint "blob_id", null: false
     t.datetime "created_at", null: false
@@ -37,6 +37,40 @@ ActiveRecord::Schema[8.1].define(version: 2025_08_12_023810) do
     t.bigint "blob_id", null: false
     t.string "variation_digest", null: false
     t.index ["blob_id", "variation_digest"], name: "index_active_storage_variant_records_uniqueness", unique: true
+  end
+
+  create_table "bookmarks", force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.integer "manual_id", null: false
+    t.datetime "updated_at", null: false
+    t.string "viewer_id", null: false
+    t.index ["manual_id", "viewer_id"], name: "index_bookmarks_on_manual_id_and_viewer_id", unique: true
+    t.index ["manual_id"], name: "index_bookmarks_on_manual_id"
+    t.index ["viewer_id"], name: "index_bookmarks_on_viewer_id"
+  end
+
+  create_table "comments", force: :cascade do |t|
+    t.string "author_name", default: "ゲストユーザー", null: false
+    t.string "body", limit: 200, null: false
+    t.datetime "created_at", null: false
+    t.integer "manual_id", null: false
+    t.integer "step_id"
+    t.datetime "updated_at", null: false
+    t.string "viewer_id", null: false
+    t.index ["manual_id", "created_at"], name: "index_comments_on_manual_id_and_created_at"
+    t.index ["manual_id"], name: "index_comments_on_manual_id"
+    t.index ["step_id"], name: "index_comments_on_step_id"
+    t.index ["viewer_id"], name: "index_comments_on_viewer_id"
+  end
+
+  create_table "good_jobs", force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.integer "manual_id", null: false
+    t.datetime "updated_at", null: false
+    t.string "viewer_id", null: false
+    t.index ["manual_id", "viewer_id"], name: "index_good_jobs_on_manual_id_and_viewer_id", unique: true
+    t.index ["manual_id"], name: "index_good_jobs_on_manual_id"
+    t.index ["viewer_id"], name: "index_good_jobs_on_viewer_id"
   end
 
   create_table "manual_tags", force: :cascade do |t|
@@ -76,6 +110,10 @@ ActiveRecord::Schema[8.1].define(version: 2025_08_12_023810) do
 
   add_foreign_key "active_storage_attachments", "active_storage_blobs", column: "blob_id"
   add_foreign_key "active_storage_variant_records", "active_storage_blobs", column: "blob_id"
+  add_foreign_key "bookmarks", "manuals"
+  add_foreign_key "comments", "manuals"
+  add_foreign_key "comments", "steps"
+  add_foreign_key "good_jobs", "manuals"
   add_foreign_key "manual_tags", "manuals"
   add_foreign_key "manual_tags", "tags"
   add_foreign_key "steps", "manuals"
