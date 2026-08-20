@@ -1,6 +1,7 @@
 Rails.application.routes.draw do
   namespace :api do
     namespace :v1 do
+      post "manuals/search", to: "manual_search#create"
       resources :manuals, only: [:index, :show, :create, :update] do
         resource :engagement, only: [:show], controller: 'engagement'
         post 'bookmarks/toggle', to: 'engagement#toggle_bookmark'
