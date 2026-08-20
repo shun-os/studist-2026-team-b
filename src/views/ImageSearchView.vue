@@ -219,6 +219,10 @@ const reset = () => {
 
               <template v-else>
                 <p class="img-search__message img-search__message--unknown">{{ msg.result?.message }}</p>
+                <router-link to="/manuals" class="img-search__fallback-link">
+                  <v-icon icon="mdi-book-open-page-variant-outline" size="14" />
+                  マニュアル一覧から探す
+                </router-link>
               </template>
             </div>
           </div>
@@ -463,7 +467,26 @@ const reset = () => {
 }
 
 .img-search__message--unknown {
-  margin: 0;
+  margin: 0 0 12px;
+}
+
+.img-search__fallback-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: 1px solid var(--tmb-border);
+  border-radius: var(--tmb-radius-pill);
+  background: var(--tmb-surface);
+  font-size: 13px;
+  color: var(--tmb-text-secondary);
+  text-decoration: none;
+  transition: background var(--tmb-duration) var(--tmb-ease);
+}
+
+.img-search__fallback-link:hover {
+  background: var(--tmb-table-header-bg);
+  color: var(--tmb-text);
 }
 
 .img-search__low-confidence {
