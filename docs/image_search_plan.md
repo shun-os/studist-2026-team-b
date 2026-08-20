@@ -7,6 +7,8 @@
 > **v2 → v3 の変更点:** ① `score` を 0〜1 正規化に統一（差し替えで閾値が壊れる問題を解消）／② Fallback を日本語 n-gram 部分一致に変更＋抽出テキストを単語列で返させる／③ `.default` ハードコードを廃止し env ベースのファクトリ `build` に／④ 画像 base64 化の責務を Client に一本化＋サイズ/MIME 検証を追加／⑤ vision のタイムアウト・リトライ・同時実行・API失敗時挙動を明記／⑥ score のエラー時契約を追加／⑦ 評価セットを枚数・曖昧ケース比率で数値化／⑧ `extracted_text` はデバッグ時のみ返却／⑨ §0「前提」を新設し、課題自体が未検証の仮説であることを明記／⑩ 採用方針（§3）にコスト起点ではない旨を明記。
 >
 > **レビュー反映（v3.1）:** §0/§1の課題根拠を「メンター伝聞」から「熊谷本人の実体験」に訂正／「検索チーム」を「意味ベース検索の実装側」に統一／アプリ内カメラ撮影と撮影ガイドをスコープ外化しファイル選択のみに変更／Accuracy指標は別途議論する旨を明記。
+>
+> **画像認識プロンプトの確定（v3.2）:** `ImageDescriptionClient#describe` の返り値を単語列の文字列から `ImageDescription`（keywords/confidence/reason）に変更し、画像認識段階でも「掴ませない」を判定できるようにした（§4.3）。実際のシステムプロンプトを明記。
 
 ## この機能が守るべき約束
 
@@ -82,13 +84,15 @@
         ↓ ② 生の画像バイト列を ImageDescriptionClient にそのまま渡す（base64化はClientの責務）
 [ImageDescriptionClient]  ← Anthropic Claude Messages API（vision入力）
         ↓ Client内で base64 化してプロンプトに埋め込む
-        ↓ 画像の内容を「検索クエリ用の空白区切り単語列」で返す
-        例: 「洗濯機 柔軟剤 投入口」「操作パネル ボタン」
+        ↓ 画像の内容を判断し、ImageDescription{confidence, keywords, reason} を返す（§4.3）
+        例: confidence=high, keywords=["洗濯機","柔軟剤","投入口"]
         ↓ タイムアウト / リトライ / API失敗時は例外を送出（§5.3・§4.1）
+        ↓ keywords が空 → 検索せず「認識できませんでした」を返す
 [ManualTextSearcher] （build で環境に応じ Fallback/Vector を選択：§5.2）
         ↓ SearchResult[] を取得（score は 0〜1 正規化類似度：§5.1）
-[判定] max(score) が閾値未満 → 「認識できませんでした」＋（あれば）弱い参考候補
-       閾値以上 → 検索結果を返す（extracted_text はデバッグ時のみ添付：§4.2）
+[判定] 画像認識の confidence が low、または max(score) が閾値未満
+       → 「認識できませんでした」＋（あれば）弱い参考候補
+       confidence が high、かつ 閾値以上 → 検索結果を返す（extracted_text はデバッグ時のみ添付：§4.2）
         ↓
 [Vue] 通常時: 「この画像は『◯◯』と判断し、関連マニュアルを表示しています」
       低信頼度時: 「うまく認識できませんでした」+ 参考候補（あれば）（§6）
@@ -108,6 +112,61 @@ vision 呼び出しは秒単位でRailsのリクエストスレッドを占有�
 ### 4.2 extracted_text の露出
 
 `extracted_text` は切り分けに有用だが、常時レスポンスに含めるとフロントに内部挙動が露出する。**デバッグフラグ（`params[:debug]` or 環境変数）が立っているときのみ返却**し、通常のクライアント応答には含めない。ログには常に残す。
+
+### 4.3 画像認識の確信度契約
+
+**「掴ませない」は検索スコアの閾値（§6.1）だけでなく、画像認識そのものの確信度でも判定する。** `ImageDescriptionClient#describe` は単なる単語列ではなく、確信度と判断理由を含む構造体 `ImageDescription`（`keywords`, `confidence`, `reason`）を返す契約にする。画像がぼやけている・複数物体で対象が特定できない・そもそも業務上の道具ではない、といったケースを検索に投げる前の時点で弾けるようにするため。
+
+```ruby
+# app/services/image_description.rb
+ImageDescription = Struct.new(:keywords, :confidence, :reason) do
+  def initialize(keywords:, confidence:, reason:)
+    raise ArgumentError, "confidence must be :high or :low" unless %i[high low].include?(confidence)
+    super(keywords, confidence, reason)
+  end
+end
+```
+
+`ClaudeImageDescriptionClient` は、以下のシステムプロンプトで vision API を呼び出し、返ってきた JSON を `ImageDescription` にマッピングする。
+
+```text
+あなたは業務マニュアル検索の前処理を担当します。ユーザーがアップロードした1枚の画像を見て、それが「どの道具・機器・対象物か」を判断し、マニュアル検索に使う日本語の単語列を生成してください。
+
+このシステムでは、間違った判断で誤ったマニュアルを自信満々に返すことが、ユーザーが誤った手順を実行する事故に直結します。したがって、正確に判断できないときに無理に断定しないことを、単語列の網羅性より優先してください。
+
+# 手順
+1. 画像に何が写っているかを観察する。
+2. 業務上の道具・機器・対象物として特定できるかを判断する。
+3. 特定できる場合のみ、検索クエリ用の単語列を生成する。
+4. 自分の判断の確信度を評価する。
+
+# 単語列のルール
+- 特定できた対象物・部位・状態を表す日本語の名詞を、半角スペース区切りで 3〜6 語。
+- 検索の邪魔になるため、色・背景・撮影環境など対象物と無関係な語は含めない。
+- 一般名詞を優先し、確信が持てない固有名詞や型番は含めない。
+- 例:「洗濯機 柔軟剤 投入口」「操作パネル ボタン 電源」
+
+# 確信度の評価基準
+次のいずれかに当てはまる場合は confidence を "low" にする:
+- 画像がぼやけている・暗い・被写体が小さすぎて判別しづらい
+- 複数の道具・機器が写っていて、どれが対象か特定できない
+- 業務上の道具・機器・対象物が写っていない、または判別できない
+- 特定はできるが、それが何かを一般名詞で言い切れない
+上記に当てはまらず、対象物を明確に特定できる場合のみ confidence を "high" にする。判断に迷う場合は必ず "low" を選ぶ。
+
+# 出力形式
+必ず次の JSON のみを返す。前後に説明文を付けない。
+
+{
+  "confidence": "high" | "low",
+  "keywords": ["語1", "語2", "..."],
+  "reason": "confidenceをそう判断した理由を1文で。lowの場合は何が不足していたかを書く。"
+}
+
+confidence が "low" の場合でも、部分的に読み取れた語があれば keywords に入れてよい（参考候補として扱われる）。何も読み取れない場合は keywords を空配列にする。
+```
+
+**確信度が low でも検索は止めない。** keywords が空でない限りは検索を実行し、結果は「参考候補」として弱く提示する（§6）。keywords が空の場合のみ、検索を行わずに「認識できませんでした」を返す。
 
 ---
 
@@ -153,6 +212,7 @@ end
 
 # app/services/image_description_client.rb
 class ImageDescriptionClient
+  # 返り値は ImageDescription（keywords:, confidence: :high|:low, reason:）（§4.3）
   def describe(image_bytes)
     raise NotImplementedError
   end
@@ -227,20 +287,32 @@ end
 ```
 
 ```ruby
-# app/services/stub_image_description_client.rb（配線確認用：固定の単語列を返す）
+# app/services/stub_image_description_client.rb（配線確認用：固定の結果を返す）
 class StubImageDescriptionClient < ImageDescriptionClient
   def describe(image_bytes)
-    "洗濯機 柔軟剤 投入口" # 空白区切りの単語列で返す
+    ImageDescription.new(keywords: %w[洗濯機 柔軟剤 投入口], confidence: :high, reason: "stub固定値")
   end
 end
 
 # app/services/claude_image_description_client.rb
 class ClaudeImageDescriptionClient < ImageDescriptionClient
+  SYSTEM_PROMPT = <<~PROMPT
+    あなたは業務マニュアル検索の前処理を担当します。ユーザーがアップロードした1枚の画像を見て、
+    それが「どの道具・機器・対象物か」を判断し、マニュアル検索に使う日本語の単語列を生成してください。
+    （プロンプト全文は §4.3 参照。確信が持てない場合は confidence: "low" とし、単語列の網羅性より
+    誤った断定をしないことを優先する）
+  PROMPT
+
   def describe(image_bytes)
     # Client内で base64 化（base64化はClientの責務に一本化）。
-    # プロンプト制約: 「写っている物を、検索に使う日本語の単語を空白区切りで、
-    #                 固有名詞・型番があれば優先して 3〜6語で返す。文章にしない」
     # タイムアウト・リトライは §4.1 に従う。一時的失敗以外は例外送出（§5.3）。
+    # vision APIの応答（§4.3のJSON形式）をパースして ImageDescription にマッピングする。
+    json = call_vision_api(image_bytes, system: SYSTEM_PROMPT) # 実装は省略
+    ImageDescription.new(
+      keywords: json["keywords"],
+      confidence: json["confidence"].to_sym,
+      reason: json["reason"]
+    )
   end
 end
 ```
@@ -250,22 +322,29 @@ end
 # POST /api/v1/manuals/image_search
 ALLOWED_IMAGE_TYPES = %w[image/jpeg image/png image/webp].freeze
 MAX_IMAGE_BYTES     = 5 * 1024 * 1024 # 5MB（Anthropic画像制約に合わせる）
+CONFIDENCE_THRESHOLD = 0.5 # 暫定値。評価セットのscore分布を見て§6.1の基準で調整する
 
 def image_search
   image = params[:image]
   return render_unprocessable("画像が必要です") if image.blank?
   return render_unprocessable("対応していない画像形式です") unless ALLOWED_IMAGE_TYPES.include?(image.content_type)
   return render_unprocessable("画像サイズが大きすぎます") if image.size > MAX_IMAGE_BYTES
+  # render_unprocessable: 422を返すprivateヘルパー（実装省略）
 
-  description = ImageDescriptionClient.build.describe(image.read) # 生バイト列を渡す
-  results     = ManualTextSearcher.build.search(description, top_k: 3)
+  description = ImageDescriptionClient.build.describe(image.read) # 生バイト列を渡す。ImageDescription を返す（§4.3）
+  return render json: low_confidence_payload([], description) if description.keywords.empty?
 
-  if results.empty? || results.first.score < CONFIDENCE_THRESHOLD
+  query   = description.keywords.join(" ")
+  results = ManualTextSearcher.build.search(query, top_k: 3)
+
+  low_confidence = description.confidence == :low || results.empty? || results.first.score < CONFIDENCE_THRESHOLD
+  if low_confidence
     return render json: low_confidence_payload(results, description)
+    # low_confidence_payload: 低信頼度レスポンスを組み立てるprivateヘルパー（実装省略）
   end
 
   payload = { results: results.map { |r| { id: r.manual.id, title: r.manual.title, similarity: r.score } } }
-  payload[:extracted_text] = description if debug_enabled? # デバッグ時のみ
+  payload[:extracted_text] = query if debug_enabled? # デバッグ時のみ（debug_enabled?はprivateヘルパー、実装省略）
   render json: payload
 rescue Anthropic::Error, ManualSearchError => e
   # 誤った結果ではなく明示的なエラーを返す（誤誘導より正直なエラー）
@@ -277,9 +356,9 @@ end
 
 ## 6. 「掴ませない」の具体設計【この機能の中心・最優先実装】
 
-**低信頼度時の正直な表示を、精度向上より先にMVPへ入れる。** 実装コストはほぼゼロだが、誤誘導という最大リスクを直接抑える。
+**低信頼度時の正直な表示を、精度向上より先にMVPへ入れる。** 実装コストはほぼゼロだが、誤誘導という最大リスクを直接抑える。判定は2段階で行う：①画像認識自体の確信度（`ImageDescription#confidence`、§4.3）、②検索結果のスコア（§6.1の閾値）。どちらかが低ければ低信頼度扱いにする。
 
-- `max(score)` が閾値未満／抽出テキストが曖昧 → 「うまく認識できませんでした」＋（あれば）弱い参考候補を控えめに提示
+- 画像認識の `confidence` が `:low`、または `max(score)` が閾値未満 → 「うまく認識できませんでした」＋（あれば）弱い参考候補を控えめに提示
 - 通常時も「この画像を『◯◯』と判断しました」と抽出テキストを明示し、根拠を人が確認できるようにする
 - API失敗・タイムアウトも「掴ませない」の一形態として、誤結果ではなく明示的なエラーを返す（§4.1）
 
@@ -313,14 +392,16 @@ namespace :image_search do
     search_service     = ManualTextSearcher.build
     top1 = top3 = misleading = 0
     cases.each do |c|
-      text    = description_client.describe(File.read(c[:image]))
-      results = search_service.search(text, top_k: 3)
-      titles  = results.map { |r| r.manual.title }
+      description = description_client.describe(File.read(c[:image])) # ImageDescription を返す（§4.3）
+      text        = description.keywords.join(" ") # search には文字列化してから渡す
+      results     = search_service.search(text, top_k: 3)
+      titles      = results.map { |r| r.manual.title }
       top1 += 1 if titles.first == c[:expected]
       top3 += 1 if titles.include?(c[:expected])
-      # 誤誘導: 曖昧ケースなのに閾値以上の自信で誤ったTop1を返した
-      misleading += 1 if c[:ambiguous] && !titles.empty? && results.first.score >= CONFIDENCE_THRESHOLD && titles.first != c[:expected]
-      puts "#{c[:image]} => \"#{text}\" => #{titles} (top1_score=#{results.first&.score})"
+      # 誤誘導: 曖昧ケースなのに閾値以上の自信（画像認識・検索スコアとも高信頼）で誤ったTop1を返した
+      misleading += 1 if c[:ambiguous] && !titles.empty? && description.confidence == :high &&
+                          results.first.score >= CONFIDENCE_THRESHOLD && titles.first != c[:expected]
+      puts "#{c[:image]} => \"#{text}\" (confidence=#{description.confidence}) => #{titles} (top1_score=#{results.first&.score})"
     end
     puts "Top1: #{top1}/#{cases.size} / Top3: #{top3}/#{cases.size} / 誤誘導: #{misleading}"
   end
@@ -354,3 +435,4 @@ end
 - **Vector へ差し替える際の合意**：§5.3 のインターフェース契約（特に score の値域・エラー時挙動）を意味ベース検索の実装側と事前合意が必須
 - **閾値設定が緩いと誤誘導リスクが再燃**：評価セットの曖昧ケースで継続的に検証する
 - **Fallback の n-gram 部分一致は精度が粗い**：あくまで配線確認・デモ用。本番精度は Vector 前提
+- **画像サイズ超過時は現状エラーで拒否**：ユーザーが撮影・選択し直す手間が発生する。自動圧縮してから処理する案もあり得るが、実装が複雑になるため今回のスコープでは見送り、将来の改善候補として残す
