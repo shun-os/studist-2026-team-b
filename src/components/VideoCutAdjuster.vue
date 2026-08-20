@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
-import type { GeneratedStep } from '@/api/studio'
 
 export interface Clip {
   id: string

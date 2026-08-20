@@ -352,6 +352,7 @@ const handleThumbnailChange = (event: Event) => {
     alert('画像ファイルを選択してください')
     return
   }
+  thumbnailFile.value = file
   const reader = new FileReader()
   reader.onload = (e) => {
     thumbnailPreview.value = e.target?.result as string

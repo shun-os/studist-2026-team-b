@@ -8,7 +8,7 @@ const route = useRoute()
 const initialStep = computed<WizardStep | undefined>(() => {
   const source = String(route.query.source || '')
   if (source === 'ai-video' || source === 'video') return 'video'
-  if (source === 'ai' || source === 'pdf') return 'ai-menu'
+  if (source === 'ai') return 'ai-menu'
   return undefined
 })
 </script>

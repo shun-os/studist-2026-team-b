@@ -12,7 +12,9 @@ module Api
         ext = File.extname(video.original_filename.presence || ".mp4")
         tmp = Tempfile.new(["studio-video", ext])
         tmp.binmode
-        tmp.write(video.read)
+        source = video.respond_to?(:tempfile) ? video.tempfile : video
+        source.rewind if source.respond_to?(:rewind)
+        IO.copy_stream(source, tmp)
         tmp.flush
 
         result = VideoStepGenerator.new(
