@@ -13,6 +13,8 @@ Rails.application.routes.draw do
       end
       resources :bookmarks, only: [:index]
       post "studio/analyze", to: "studio#analyze"
+      post "studio/annotate_image", to: "studio#annotate_image"
+      post "studio/annotate_images", to: "studio#annotate_images"
     end
   end
 end

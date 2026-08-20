@@ -211,7 +211,7 @@ export async function deleteManual(id: string): Promise<void> {
     method: 'DELETE',
   })
   if (!response.ok) {
-    throw new Error('Failed to delete manual')
+    throw new Error(`マニュアルの削除に失敗しました（${response.status}）`)
   }
 }
 

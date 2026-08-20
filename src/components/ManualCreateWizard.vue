@@ -6,6 +6,7 @@ import StudioStepVideo from '@/components/StudioStepVideo.vue'
 import VideoCutAdjuster, { type Clip } from '@/components/VideoCutAdjuster.vue'
 import {
   analyzeVideo,
+  annotateImages,
   saveStudioManual,
   type GeneratedStep,
   type StudioAnalysisResult,
@@ -37,6 +38,7 @@ const aiGenerating = ref(false)
 const uploadProgress = ref(0)
 const errorMessage = ref('')
 const saving = ref(false)
+const annotatingImages = ref(false)
 
 const analysis = ref<StudioAnalysisResult | null>(null)
 const originalClips = ref<Clip[]>([])
@@ -180,6 +182,35 @@ const resetClips = () => {
 const confirmCuts = (nextClips: Clip[]) => {
   clips.value = nextClips
   step.value = 'proposal'
+  void annotateClipImages()
+}
+
+const annotateClipImages = async () => {
+  if (!clips.value.length || annotatingImages.value) return
+  annotatingImages.value = true
+  errorMessage.value = ''
+  try {
+    const results = await annotateImages(
+      clips.value.map((clip, index) => ({
+        position: index + 1,
+        imageBase64: clip.thumbnail_base64,
+        title: clip.title,
+        description: clip.description,
+        stepNumber: index + 1,
+      })),
+    )
+    results.forEach((item) => {
+      const clip = clips.value[item.position - 1]
+      if (clip?.thumbnail_base64 && item.image_base64) {
+        clip.thumbnail_base64 = item.image_base64
+      }
+    })
+  } catch (error) {
+    errorMessage.value =
+      error instanceof Error ? error.message : 'ステップ画像のAI強調に失敗しました'
+  } finally {
+    annotatingImages.value = false
+  }
 }
 
 const saveVideoManual = async () => {
@@ -444,8 +475,17 @@ const formatRange = (start: number, end: number) =>
           <template v-else-if="step === 'proposal'">
             <button
               type="button"
+              class="wizard-btn wizard-btn--outline-ai"
+              :disabled="annotatingImages || saving"
+              @click="annotateClipImages"
+            >
+              <AiAtomIcon :size="16" />
+              {{ annotatingImages ? '画像を強調中...' : 'AIで画像を強調' }}
+            </button>
+            <button
+              type="button"
               class="wizard-btn wizard-btn--primary"
-              :disabled="saving"
+              :disabled="saving || annotatingImages"
               @click="saveVideoManual"
             >
               マニュアル作成
@@ -465,13 +505,14 @@ const formatRange = (start: number, end: number) =>
           </template>
         </footer>
 
-        <div v-if="analyzing" class="wizard-progress-layer">
+        <div v-if="analyzing || annotatingImages" class="wizard-progress-layer">
           <div class="wizard-progress-card">
-            <p>{{ progressLabel }}</p>
-            <div class="wizard-progress">
+            <v-progress-circular v-if="annotatingImages" indeterminate color="primary" size="28" />
+            <p>{{ annotatingImages ? 'ステップ画像をAIで強調しています' : progressLabel }}</p>
+            <div v-if="analyzing" class="wizard-progress">
               <div class="wizard-progress__bar" :style="{ width: `${uploadProgress}%` }" />
             </div>
-            <p class="wizard-progress__label">{{ uploadProgress }}%</p>
+            <p v-if="analyzing" class="wizard-progress__label">{{ uploadProgress }}%</p>
           </div>
         </div>
       </div>

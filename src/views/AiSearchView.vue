@@ -72,8 +72,9 @@ const generateReply = async (text: string): Promise<Omit<ChatMessage, 'id' | 'ro
 
   if (matches === null) return { notFound: true, text: '検索機能を一時的に利用できません。しばらくしてからもう一度お試しください。' }
 
-  if (matches.length > 0) {
-    return { structured: buildStructuredFromManual(matches[0]), matchedManuals: matches }
+  const firstMatch = matches[0]
+  if (firstMatch) {
+    return { structured: buildStructuredFromManual(firstMatch), matchedManuals: matches }
   }
 
   return {
