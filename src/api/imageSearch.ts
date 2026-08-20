@@ -3,6 +3,7 @@ const API_BASE = '/api/v1'
 export interface ManualCandidate {
   title: string
   reason: string
+  manual_id: number | null
 }
 
 export type ImageSearchStatus = 'answer' | 'clarify' | 'unknown'

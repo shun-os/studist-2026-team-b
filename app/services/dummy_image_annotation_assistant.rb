@@ -10,7 +10,6 @@ require "json"
 # このサービスは「どこに何を追加するか」のJSONを返すところまでを担う。
 class DummyImageAnnotationAssistant
   ENDPOINT = URI("https://api.anthropic.com/v1/messages")
-  MODEL = "claude-sonnet-5"
   ANTHROPIC_VERSION = "2023-06-01"
 
   SYSTEM_PROMPT = <<~PROMPT
@@ -74,7 +73,7 @@ class DummyImageAnnotationAssistant
     req["anthropic-version"] = ANTHROPIC_VERSION
     req["content-type"] = "application/json"
     req.body = {
-      model: MODEL,
+      model: AnthropicModelConfiguration.model,
       max_tokens: 1024,
       system: SYSTEM_PROMPT,
       messages: messages

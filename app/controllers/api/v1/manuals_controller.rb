@@ -8,6 +8,7 @@ module Api
 
       ALLOWED_IMAGE_TYPES = %w[image/jpeg image/png image/webp].freeze
       MAX_IMAGE_BYTES = 5 * 1024 * 1024 # 5MB
+      MAX_IMAGE_BASE64_BYTES = ((MAX_IMAGE_BYTES + 2) / 3) * 4
 
       # GET /api/v1/manuals
       def index
@@ -203,7 +204,20 @@ module Api
           return true
         end
 
-        if Base64.decode64(params[:image_base64]).bytesize > MAX_IMAGE_BYTES
+        encoded_image = params[:image_base64].to_s
+        if encoded_image.bytesize > MAX_IMAGE_BASE64_BYTES
+          render json: { error: "画像サイズが大きすぎます" }, status: :unprocessable_entity
+          return true
+        end
+
+        begin
+          decoded_size = Base64.strict_decode64(encoded_image).bytesize
+        rescue ArgumentError
+          render json: { error: "画像データの形式が不正です" }, status: :unprocessable_entity
+          return true
+        end
+
+        if decoded_size > MAX_IMAGE_BYTES
           render json: { error: "画像サイズが大きすぎます" }, status: :unprocessable_entity
           return true
         end

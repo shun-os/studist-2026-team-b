@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onBeforeUnmount } from 'vue'
 import AiAtomIcon from '@/components/AiAtomIcon.vue'
 import { annotateImage, fileToBase64, type Annotation } from '@/api/imageAnnotation'
+import { validateImageFile } from '@/utils/file'
 
 const imagePreviewUrl = ref('')
 const imageBase64 = ref('')
@@ -21,10 +22,23 @@ const hasImage = computed(() => !!imagePreviewUrl.value)
 const strokeWidth = computed(() => Math.max(naturalWidth.value, naturalHeight.value) * 0.006)
 const fontSize = computed(() => Math.max(naturalWidth.value, naturalHeight.value) * 0.035)
 
+const revokeImagePreviewUrl = () => {
+  if (!imagePreviewUrl.value) return
+  URL.revokeObjectURL(imagePreviewUrl.value)
+  imagePreviewUrl.value = ''
+}
+
 const onFileSelected = async (e: Event) => {
   const target = e.target as HTMLInputElement
   const file = target.files?.[0]
+  target.value = ''
   if (!file) return
+  const validationError = validateImageFile(file)
+  if (validationError) {
+    errorMessage.value = validationError
+    return
+  }
+  revokeImagePreviewUrl()
   imagePreviewUrl.value = URL.createObjectURL(file)
   const { base64, mediaType } = await fileToBase64(file)
   imageBase64.value = base64
@@ -65,7 +79,7 @@ const startEdit = async () => {
 }
 
 const reset = () => {
-  imagePreviewUrl.value = ''
+  revokeImagePreviewUrl()
   imageBase64.value = ''
   imageMediaType.value = ''
   stepDescription.value = ''
@@ -76,6 +90,8 @@ const reset = () => {
   errorMessage.value = ''
   resultReceived.value = false
 }
+
+onBeforeUnmount(revokeImagePreviewUrl)
 </script>
 
 <template>
@@ -93,6 +109,8 @@ const reset = () => {
         <input type="file" accept="image/jpeg,image/png,image/webp" @change="onFileSelected" />
         画像を選択
       </label>
+
+      <p v-if="errorMessage && !resultReceived" class="img-edit__error">{{ errorMessage }}</p>
 
       <div v-if="hasImage" class="img-edit__canvas">
         <img

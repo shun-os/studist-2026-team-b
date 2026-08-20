@@ -10,7 +10,6 @@ require "base64"
 # （docs/image_search_plan.md の「掴ませない」原則と同じ）。
 class DummyManualSearchAssistant
   ENDPOINT = URI("https://api.anthropic.com/v1/messages")
-  MODEL = "claude-sonnet-5"
   ANTHROPIC_VERSION = "2023-06-01"
 
   SYSTEM_PROMPT = <<~PROMPT
@@ -118,7 +117,7 @@ class DummyManualSearchAssistant
     req["anthropic-version"] = ANTHROPIC_VERSION
     req["content-type"] = "application/json"
     req.body = {
-      model: MODEL,
+      model: AnthropicModelConfiguration.model,
       max_tokens: 1024,
       system: SYSTEM_PROMPT,
       messages: messages

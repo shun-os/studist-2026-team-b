@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, nextTick, computed } from 'vue'
+import { ref, nextTick, computed, onBeforeUnmount } from 'vue'
 import AiAtomIcon from '@/components/AiAtomIcon.vue'
 import {
   searchByImage,
@@ -7,6 +7,7 @@ import {
   type ConversationTurn,
   type ImageSearchResult,
 } from '@/api/imageSearch'
+import { validateImageFile } from '@/utils/file'
 
 interface ChatMessage {
   id: string
@@ -30,6 +31,7 @@ const inputText = ref('')
 const sending = ref(false)
 const awaitingReply = ref(false) // 直近の応答が clarify で、返信待ちかどうか
 const finished = ref(false) // answer / unknown に到達したかどうか
+const selectionError = ref('')
 
 const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 
@@ -38,10 +40,24 @@ const scrollToBottom = async () => {
   if (messagesRef.value) messagesRef.value.scrollTop = messagesRef.value.scrollHeight
 }
 
+const revokeImagePreviewUrl = () => {
+  if (!imagePreviewUrl.value) return
+  URL.revokeObjectURL(imagePreviewUrl.value)
+  imagePreviewUrl.value = ''
+}
+
 const onFileSelected = async (e: Event) => {
   const target = e.target as HTMLInputElement
   const file = target.files?.[0]
+  target.value = ''
   if (!file) return
+  const validationError = validateImageFile(file)
+  if (validationError) {
+    selectionError.value = validationError
+    return
+  }
+  selectionError.value = ''
+  revokeImagePreviewUrl()
   imagePreviewUrl.value = URL.createObjectURL(file)
   const { base64, mediaType } = await fileToBase64(file)
   imageBase64.value = base64
@@ -123,7 +139,7 @@ const sendReply = async () => {
 
 const reset = () => {
   messages.value = []
-  imagePreviewUrl.value = ''
+  revokeImagePreviewUrl()
   imageBase64.value = ''
   imageMediaType.value = ''
   firstMessage.value = ''
@@ -131,7 +147,10 @@ const reset = () => {
   inputText.value = ''
   awaitingReply.value = false
   finished.value = false
+  selectionError.value = ''
 }
+
+onBeforeUnmount(revokeImagePreviewUrl)
 </script>
 
 <template>
@@ -150,6 +169,8 @@ const reset = () => {
         <input type="file" accept="image/jpeg,image/png,image/webp" @change="onFileSelected" />
         画像を選択
       </label>
+
+      <p v-if="selectionError" class="img-search__selection-error">{{ selectionError }}</p>
 
       <img v-if="imagePreviewUrl" :src="imagePreviewUrl" alt="" class="img-search__preview" />
 
@@ -206,7 +227,14 @@ const reset = () => {
                 <p class="img-search__message">{{ msg.result.message }}</p>
                 <ul class="img-search__candidates">
                   <li v-for="(c, i) in msg.result.candidates" :key="i" class="img-search__candidate">
-                    <p class="img-search__candidate-title">{{ c.title }}</p>
+                    <router-link
+                      v-if="c.manual_id != null"
+                      :to="`/manuals/${c.manual_id}`"
+                      class="img-search__candidate-title img-search__candidate-link"
+                    >
+                      {{ c.title }}
+                    </router-link>
+                    <p v-else class="img-search__candidate-title">{{ c.title }}</p>
                     <p class="img-search__candidate-reason">{{ c.reason }}</p>
                   </li>
                 </ul>
@@ -326,6 +354,12 @@ const reset = () => {
 
 .img-search__file-button input {
   display: none;
+}
+
+.img-search__selection-error {
+  margin: 10px 0 0;
+  color: #b91c1c;
+  font-size: 13px;
 }
 
 .img-search__preview {
@@ -520,6 +554,12 @@ const reset = () => {
 .img-search__candidate-title {
   margin: 0 0 4px;
   font-weight: 600;
+}
+
+.img-search__candidate-link {
+  color: var(--tmb-blue);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .img-search__candidate-reason {

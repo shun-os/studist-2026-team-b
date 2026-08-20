@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, nextTick, computed } from 'vue'
+import { ref, nextTick, computed, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import AiAtomIcon from '@/components/AiAtomIcon.vue'
 import { getManuals, type ManualSummary } from '@/api/manuals'
@@ -10,6 +10,7 @@ import {
   type ImageSearchResult,
   type ConversationTurn,
 } from '@/api/imageSearch'
+import { validateImageFile } from '@/utils/file'
 
 interface StructuredField {
   label: string
@@ -48,6 +49,7 @@ const messages = ref<ChatMessage[]>([])
 const messagesRef = ref<HTMLElement | null>(null)
 const manuals = ref<ManualSummary[]>([])
 const imageConversation = ref<ImageSearchConversation | null>(null)
+const imagePreviewUrls = new Set<string>()
 
 const hasMessages = computed(() => messages.value.length > 0)
 
@@ -149,8 +151,16 @@ const onFileSelected = async (e: Event) => {
   target.value = ''
   if (!file || sending.value) return
 
+  const validationError = validateImageFile(file)
+  if (validationError) {
+    messages.value.push({ id: uid(), role: 'assistant', notFound: true, text: validationError })
+    await scrollToBottom()
+    return
+  }
+
   const { base64, mediaType } = await fileToBase64(file)
   const previewUrl = URL.createObjectURL(file)
+  imagePreviewUrls.add(previewUrl)
 
   messages.value.push({ id: uid(), role: 'user', imagePreviewUrl: previewUrl })
   sending.value = true
@@ -210,6 +220,11 @@ const init = async () => {
 }
 
 init()
+
+onBeforeUnmount(() => {
+  imagePreviewUrls.forEach((url) => URL.revokeObjectURL(url))
+  imagePreviewUrls.clear()
+})
 
 </script>
 
@@ -293,7 +308,15 @@ init()
                 <p class="ai-chat__message">{{ msg.imageResult.message }}</p>
                 <ul class="ai-chat__candidates">
                   <li v-for="(c, i) in msg.imageResult.candidates" :key="i" class="ai-chat__candidate">
-                    <p class="ai-chat__candidate-title">{{ c.title }}</p>
+                    <button
+                      v-if="c.manual_id != null"
+                      type="button"
+                      class="ai-chat__candidate-title ai-chat__candidate-link"
+                      @click="openManual(c.manual_id)"
+                    >
+                      {{ c.title }}
+                    </button>
+                    <p v-else class="ai-chat__candidate-title">{{ c.title }}</p>
                     <p class="ai-chat__candidate-reason">{{ c.reason }}</p>
                   </li>
                 </ul>
@@ -662,6 +685,17 @@ init()
 .ai-chat__candidate-title {
   margin: 0 0 4px;
   font-weight: 600;
+}
+
+.ai-chat__candidate-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--tmb-blue);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .ai-chat__candidate-reason {
