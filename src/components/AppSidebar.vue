@@ -37,6 +37,7 @@ const menuSections: MenuSection[] = [
     children: [
       { title: 'AIで調べる', route: '/manuals/ai-search', isAi: true },
       { title: '画像で調べる', route: '/manuals/image-search', isAi: true },
+      { title: '画像を自動編集', route: '/manuals/image-editing', isAi: true },
       { title: 'すべて', route: '/manuals' },
       { title: 'フォルダ別', route: '/manuals/folders' },
       { title: '新着マニュアル', route: '/manuals/new-arrivals' },
