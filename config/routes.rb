@@ -3,6 +3,11 @@ Rails.application.routes.draw do
     namespace :v1 do
       post "manuals/search", to: "manual_search#create"
       resources :manuals, only: [:index, :show, :create, :update, :destroy] do
+        collection do
+          post :image_search
+          post :chat_search
+          post :image_annotate
+        end
         member do
           post :duplicate
         end
