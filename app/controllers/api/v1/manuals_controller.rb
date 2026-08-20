@@ -1,8 +1,13 @@
+require "base64"
+
 module Api
   module V1
     class ManualsController < ApplicationController
       include Rails.application.routes.url_helpers
       before_action :set_manual, only: [:show, :update]
+
+      ALLOWED_IMAGE_TYPES = %w[image/jpeg image/png image/webp].freeze
+      MAX_IMAGE_BYTES = 5 * 1024 * 1024 # 5MB
 
       # GET /api/v1/manuals
       def index
@@ -107,6 +112,46 @@ module Api
         else
           render json: { errors: @manual.errors.full_messages }, status: :unprocessable_entity
         end
+      end
+
+      # POST /api/v1/manuals/image_search
+      #
+      # ダミー実装（app/services/dummy_manual_search_assistant.rb）。
+      # フロントエンドは画像選択直後に base64 化して保持し、全ターンで image_base64/
+      # image_media_type を送る（1ターン目の画像を使い回す）。history はこれまでの
+      # 往復（1ターン目の応答以降）、message は今回ユーザーが入力したテキスト
+      # （1ターン目では画像に添える補足テキスト、2ターン目以降は絞り込みへの回答）。
+      def image_search
+        return render json: { error: "画像が必要です" }, status: :unprocessable_entity unless params[:image_base64].present? && params[:image_media_type].present?
+        return render json: { error: "対応していない画像形式です" }, status: :unprocessable_entity unless ALLOWED_IMAGE_TYPES.include?(params[:image_media_type])
+
+        image_bytes = Base64.decode64(params[:image_base64])
+        return render json: { error: "画像サイズが大きすぎます" }, status: :unprocessable_entity if image_bytes.bytesize > MAX_IMAGE_BYTES
+
+        history = params[:history].present? ? JSON.parse(params[:history], symbolize_names: true) : []
+
+        result = DummyManualSearchAssistant.new.call(
+          image_base64: params[:image_base64],
+          image_media_type: params[:image_media_type],
+          first_message: params[:first_message].to_s,
+          history: history,
+          current_message: params[:message].presence
+        )
+
+        render json: {
+          status: result.status,
+          confidence: result.confidence,
+          keywords: result.keywords,
+          candidates: result.candidates,
+          question: result.question,
+          message: result.message
+        }
+      rescue KeyError
+        render json: { error: "ANTHROPIC_API_KEY が設定されていません" }, status: :internal_server_error
+      rescue JSON::ParserError
+        render json: { error: "historyの形式が不正です" }, status: :unprocessable_entity
+      rescue StandardError => e
+        render json: { error: "画像をうまく処理できませんでした", detail: e.message }, status: :bad_gateway
       end
 
       private
