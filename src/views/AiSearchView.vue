@@ -42,6 +42,13 @@ interface ImageSearchConversation {
   history: ConversationTurn[]
 }
 
+interface PendingImage {
+  base64: string
+  mediaType: string
+  previewUrl: string
+  name: string
+}
+
 const router = useRouter()
 const query = ref('')
 const sending = ref(false)
@@ -49,6 +56,7 @@ const messages = ref<ChatMessage[]>([])
 const messagesRef = ref<HTMLElement | null>(null)
 const manuals = ref<ManualSummary[]>([])
 const imageConversation = ref<ImageSearchConversation | null>(null)
+const pendingImage = ref<PendingImage | null>(null)
 const imagePreviewUrls = new Set<string>()
 
 const hasMessages = computed(() => messages.value.length > 0)
@@ -125,9 +133,67 @@ const continueImageSearch = async (text: string) => {
   }
 }
 
+const clearPendingImage = () => {
+  const image = pendingImage.value
+  if (!image) return
+
+  URL.revokeObjectURL(image.previewUrl)
+  imagePreviewUrls.delete(image.previewUrl)
+  pendingImage.value = null
+}
+
+const submitImageSearch = async (image: PendingImage, firstMessage: string) => {
+  messages.value.push({
+    id: uid(),
+    role: 'user',
+    text: firstMessage || undefined,
+    imagePreviewUrl: image.previewUrl,
+  })
+  pendingImage.value = null
+  sending.value = true
+  await scrollToBottom()
+
+  try {
+    const result = await searchByImage({
+      imageBase64: image.base64,
+      imageMediaType: image.mediaType,
+      firstMessage,
+      history: [],
+      message: '',
+    })
+    messages.value.push({ id: uid(), role: 'assistant', imageResult: result })
+    imageConversation.value =
+      result.status === 'clarify'
+        ? {
+            imageBase64: image.base64,
+            imageMediaType: image.mediaType,
+            history: [{ role: 'assistant', text: JSON.stringify(result) }],
+          }
+        : null
+  } catch (e) {
+    messages.value.push({
+      id: uid(),
+      role: 'assistant',
+      notFound: true,
+      text: e instanceof Error ? e.message : '画像検索に失敗しました。',
+    })
+    imageConversation.value = null
+  } finally {
+    sending.value = false
+    await scrollToBottom()
+  }
+}
+
 const submit = async () => {
   const text = query.value.trim()
-  if (!text || sending.value) return
+  if (sending.value || (!text && !pendingImage.value)) return
+
+  if (pendingImage.value) {
+    const image = pendingImage.value
+    query.value = ''
+    await submitImageSearch(image, text)
+    return
+  }
 
   messages.value.push({ id: uid(), role: 'user', text })
   query.value = ''
@@ -160,37 +226,9 @@ const onFileSelected = async (e: Event) => {
 
   const { base64, mediaType } = await fileToBase64(file)
   const previewUrl = URL.createObjectURL(file)
+  clearPendingImage()
   imagePreviewUrls.add(previewUrl)
-
-  messages.value.push({ id: uid(), role: 'user', imagePreviewUrl: previewUrl })
-  sending.value = true
-  await scrollToBottom()
-
-  try {
-    const result = await searchByImage({
-      imageBase64: base64,
-      imageMediaType: mediaType,
-      firstMessage: '',
-      history: [],
-      message: '',
-    })
-    messages.value.push({ id: uid(), role: 'assistant', imageResult: result })
-    imageConversation.value =
-      result.status === 'clarify'
-        ? { imageBase64: base64, imageMediaType: mediaType, history: [{ role: 'assistant', text: JSON.stringify(result) }] }
-        : null
-  } catch (e) {
-    messages.value.push({
-      id: uid(),
-      role: 'assistant',
-      notFound: true,
-      text: e instanceof Error ? e.message : '画像検索に失敗しました。',
-    })
-    imageConversation.value = null
-  } finally {
-    sending.value = false
-    await scrollToBottom()
-  }
+  pendingImage.value = { base64, mediaType, previewUrl, name: file.name }
 }
 
 const askAnother = () => {
@@ -248,17 +286,25 @@ onBeforeUnmount(() => {
           v-model="query"
           type="text"
           class="ai-chat__landing-input"
-          placeholder="例：店舗のオープン準備チェックリストを教えて"
+          :placeholder="pendingImage ? '画像についての質問を入力（任意）' : '例：店舗のオープン準備チェックリストを教えて'"
           @keydown.enter.prevent="submit"
         />
         <button
           type="button"
           class="ai-chat__landing-submit"
-          :disabled="!query.trim() || sending"
+          :disabled="(!query.trim() && !pendingImage) || sending"
           aria-label="送信"
           @click="submit"
         >
           <v-icon icon="mdi-arrow-up" size="18" color="white" />
+        </button>
+      </div>
+
+      <div v-if="pendingImage" class="ai-chat__attachment ai-chat__attachment--landing">
+        <img :src="pendingImage.previewUrl" alt="選択した画像のプレビュー" class="ai-chat__attachment-preview" />
+        <span class="ai-chat__attachment-name">{{ pendingImage.name }}</span>
+        <button type="button" class="ai-chat__attachment-remove" aria-label="添付画像を削除" @click="clearPendingImage">
+          <v-icon icon="mdi-close" size="16" />
         </button>
       </div>
 
@@ -282,10 +328,14 @@ onBeforeUnmount(() => {
             <img
               v-if="msg.imagePreviewUrl"
               :src="msg.imagePreviewUrl"
-              alt=""
+              alt="添付画像"
               class="ai-chat__bubble-image"
             />
-            <template v-else>{{ msg.text }}</template>
+            <span v-if="msg.imagePreviewUrl" class="ai-chat__image-label">
+              <v-icon icon="mdi-image-outline" size="13" />
+              添付画像
+            </span>
+            <p v-if="msg.text" class="ai-chat__bubble-text">{{ msg.text }}</p>
           </div>
           <span class="ai-chat__avatar ai-chat__avatar--user">
             <v-icon icon="mdi-account" size="18" color="#94a3b8" />
@@ -311,28 +361,58 @@ onBeforeUnmount(() => {
             <!-- 画像検索の結果 -->
             <template v-else-if="msg.imageResult">
               <template v-if="msg.imageResult.status === 'answer'">
-                <p v-if="msg.imageResult.confidence === 'low'" class="ai-chat__low-confidence">
-                  確信度が低い参考候補です。
-                </p>
-                <p class="ai-chat__message">{{ msg.imageResult.message }}</p>
-                <ul class="ai-chat__candidates">
-                  <li v-for="(c, i) in msg.imageResult.candidates" :key="i" class="ai-chat__candidate">
-                    <button
-                      v-if="c.manual_id != null"
-                      type="button"
-                      class="ai-chat__candidate-title ai-chat__candidate-link"
-                      @click="openManual(c.manual_id)"
+                <section class="ai-chat__image-answer">
+                  <header class="ai-chat__image-answer-header">
+                    <span class="ai-chat__image-answer-icon">
+                      <v-icon icon="mdi-sparkles" size="18" />
+                    </span>
+                    <div>
+                      <p class="ai-chat__image-answer-eyebrow">画像から調べた結果</p>
+                      <h2 class="ai-chat__image-answer-title">関連するマニュアルが見つかりました</h2>
+                    </div>
+                    <span
+                      v-if="msg.imageResult.confidence === 'low'"
+                      class="ai-chat__confidence ai-chat__confidence--low"
                     >
-                      {{ c.title }}
-                    </button>
-                    <p v-else class="ai-chat__candidate-title">{{ c.title }}</p>
-                    <p class="ai-chat__candidate-reason">{{ c.reason }}</p>
-                  </li>
-                </ul>
+                      参考候補
+                    </span>
+                    <span v-else class="ai-chat__confidence">候補あり</span>
+                  </header>
+
+                  <p class="ai-chat__image-answer-summary">{{ msg.imageResult.message }}</p>
+
+                  <div v-if="msg.imageResult.candidates.length" class="ai-chat__image-answer-results">
+                    <p class="ai-chat__image-answer-results-label">関連マニュアル</p>
+                    <ul class="ai-chat__candidates">
+                      <li v-for="(c, i) in msg.imageResult.candidates" :key="i" class="ai-chat__candidate">
+                        <span class="ai-chat__candidate-index">{{ i + 1 }}</span>
+                        <div class="ai-chat__candidate-content">
+                          <button
+                            v-if="c.manual_id != null"
+                            type="button"
+                            class="ai-chat__candidate-title ai-chat__candidate-link"
+                            @click="openManual(c.manual_id)"
+                          >
+                            {{ c.title }}
+                            <v-icon icon="mdi-arrow-top-right" size="15" />
+                          </button>
+                          <p v-else class="ai-chat__candidate-title">{{ c.title }}</p>
+                          <p class="ai-chat__candidate-reason">{{ c.reason }}</p>
+                        </div>
+                      </li>
+                    </ul>
+                  </div>
+                </section>
               </template>
               <template v-else-if="msg.imageResult.status === 'clarify'">
-                <p class="ai-chat__message">{{ msg.imageResult.message }}</p>
-                <p class="ai-chat__question">{{ msg.imageResult.question }}</p>
+                <section class="ai-chat__clarify-card">
+                  <span class="ai-chat__clarify-icon"><v-icon icon="mdi-help-circle-outline" size="20" /></span>
+                  <div>
+                    <p class="ai-chat__clarify-title">もう少し詳しく教えてください</p>
+                    <p class="ai-chat__message">{{ msg.imageResult.message }}</p>
+                    <p class="ai-chat__question">{{ msg.imageResult.question }}</p>
+                  </div>
+                </section>
               </template>
               <template v-else>
                 <p class="ai-chat__message ai-chat__message--unknown">{{ msg.imageResult.message }}</p>
@@ -400,6 +480,13 @@ onBeforeUnmount(() => {
 
       <!-- 入力欄 -->
       <div class="ai-chat__composer">
+        <div v-if="pendingImage" class="ai-chat__attachment ai-chat__attachment--composer">
+          <img :src="pendingImage.previewUrl" alt="選択した画像のプレビュー" class="ai-chat__attachment-preview" />
+          <span class="ai-chat__attachment-name">{{ pendingImage.name }}</span>
+          <button type="button" class="ai-chat__attachment-remove" aria-label="添付画像を削除" @click="clearPendingImage">
+            <v-icon icon="mdi-close" size="16" />
+          </button>
+        </div>
         <div class="ai-chat__input-wrap">
           <label
             class="ai-chat__attach-button ai-chat__attach-button--composer"
@@ -413,13 +500,13 @@ onBeforeUnmount(() => {
             v-model="query"
             class="ai-chat__input"
             rows="1"
-            :placeholder="imageConversation ? '質問への回答を入力してください' : '追加の質問を入力してください'"
+            :placeholder="imageConversation ? '質問への回答を入力してください' : pendingImage ? '画像についての質問を入力（任意）' : '追加の質問を入力してください'"
             @keydown.enter.exact.prevent="submit"
           />
           <button
             type="button"
             class="ai-chat__submit"
-            :disabled="!query.trim() || sending"
+            :disabled="(!query.trim() && !pendingImage) || sending"
             aria-label="送信"
             @click="submit"
           >
@@ -486,6 +573,7 @@ onBeforeUnmount(() => {
   color: var(--tmb-text);
   outline: none;
   box-shadow: var(--tmb-shadow-sm);
+  box-sizing: border-box;
 }
 
 .ai-chat__landing-input::placeholder {
@@ -569,6 +657,68 @@ onBeforeUnmount(() => {
   color: var(--tmb-text-secondary);
 }
 
+.ai-chat__attachment {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  min-height: 58px;
+  padding: 7px 9px;
+  border: 1px solid var(--tmb-border-light);
+  border-radius: var(--tmb-radius-md);
+  background: var(--tmb-surface);
+  box-shadow: var(--tmb-shadow-sm);
+}
+
+.ai-chat__attachment--landing {
+  width: 100%;
+  max-width: 640px;
+  margin: -6px 0 12px;
+}
+
+.ai-chat__attachment--composer {
+  max-width: 820px;
+  margin: 0 auto 10px;
+}
+
+.ai-chat__attachment-preview {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+  border-radius: 5px;
+  object-fit: cover;
+}
+
+.ai-chat__attachment-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--tmb-text-secondary);
+  font-size: 13px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-chat__attachment-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--tmb-text-secondary);
+  cursor: pointer;
+}
+
+.ai-chat__attachment-remove:hover {
+  background: var(--tmb-table-header-bg);
+  color: var(--tmb-text);
+}
+
 .ai-chat__messages {
   flex: 1;
   overflow-y: auto;
@@ -629,6 +779,7 @@ onBeforeUnmount(() => {
   background: var(--tmb-surface);
   border: 1px solid var(--tmb-border-light);
   box-shadow: var(--tmb-shadow-sm);
+  padding: 10px;
 }
 
 .ai-chat__bubble--ai {
@@ -670,6 +821,23 @@ onBeforeUnmount(() => {
   display: block;
 }
 
+.ai-chat__image-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 7px;
+  color: var(--tmb-text-secondary);
+  font-size: 11px;
+}
+
+.ai-chat__bubble-text {
+  margin: 0 4px 2px;
+}
+
+.ai-chat__bubble-image + .ai-chat__bubble-text {
+  margin-top: 10px;
+}
+
 .ai-chat__message {
   margin: 0 0 8px;
 }
@@ -678,32 +846,146 @@ onBeforeUnmount(() => {
   margin: 0;
 }
 
-.ai-chat__low-confidence {
-  margin: 0 0 8px;
-  font-size: 12px;
+.ai-chat__question {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #fff;
+  color: #0f3d66;
   font-weight: 600;
-  color: #b45309;
 }
 
-.ai-chat__question {
+.ai-chat__image-answer {
+  overflow: hidden;
+  border: 1px solid #dbe7f3;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.ai-chat__image-answer-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid #dbe7f3;
+  background: linear-gradient(135deg, #f0f8ff, #f8fbff);
+}
+
+.ai-chat__image-answer-icon,
+.ai-chat__clarify-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: #dceeff;
+  color: var(--tmb-blue);
+}
+
+.ai-chat__image-answer-eyebrow,
+.ai-chat__image-answer-title,
+.ai-chat__image-answer-results-label,
+.ai-chat__clarify-title {
   margin: 0;
+}
+
+.ai-chat__image-answer-eyebrow {
+  color: #4e7091;
+  font-size: 11px;
   font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.ai-chat__image-answer-title {
+  margin-top: 2px;
+  color: #173a5e;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.ai-chat__confidence {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 4px 8px;
+  border-radius: var(--tmb-radius-pill);
+  background: #dff4e7;
+  color: #227445;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.ai-chat__confidence--low {
+  background: #fff0d5;
+  color: #9a5b04;
+}
+
+.ai-chat__image-answer-summary {
+  margin: 0;
+  padding: 15px 16px;
+  color: var(--tmb-text);
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.ai-chat__image-answer-results {
+  padding: 0 16px 16px;
+}
+
+.ai-chat__image-answer-results-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--tmb-text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ai-chat__image-answer-results-label::before {
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--tmb-blue);
+  content: '';
 }
 
 .ai-chat__candidates {
   list-style: none;
-  margin: 8px 0 0;
+  margin: 9px 0 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .ai-chat__candidate {
-  padding: 10px 12px;
-  border: 1px solid var(--tmb-border-light);
-  border-radius: var(--tmb-radius-sm);
-  background: var(--tmb-table-header-bg);
+  display: flex;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid #e0e8f0;
+  border-radius: 9px;
+  background: #f9fbfd;
+}
+
+.ai-chat__candidate-index {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #e6f2ff;
+  color: var(--tmb-blue);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.ai-chat__candidate-content {
+  min-width: 0;
+  flex: 1;
 }
 
 .ai-chat__candidate-title {
@@ -712,19 +994,52 @@ onBeforeUnmount(() => {
 }
 
 .ai-chat__candidate-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--tmb-blue);
   font: inherit;
   cursor: pointer;
+  text-align: left;
+}
+
+.ai-chat__candidate-link:hover {
+  color: #0b5fa5;
   text-decoration: underline;
-  text-underline-offset: 2px;
+  text-underline-offset: 3px;
 }
 
 .ai-chat__candidate-reason {
   margin: 0;
   font-size: 12px;
+  color: var(--tmb-text-secondary);
+}
+
+.ai-chat__clarify-card {
+  display: flex;
+  gap: 12px;
+  padding: 15px;
+  border: 1px solid #cfe4f8;
+  border-radius: 10px;
+  background: #f5faff;
+}
+
+.ai-chat__clarify-icon {
+  width: 32px;
+  height: 32px;
+}
+
+.ai-chat__clarify-title {
+  color: #173a5e;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.ai-chat__clarify-card .ai-chat__message {
+  margin-top: 5px;
   color: var(--tmb-text-secondary);
 }
 
@@ -913,6 +1228,7 @@ onBeforeUnmount(() => {
 
 .ai-chat__input-wrap {
   position: relative;
+  width: 100%;
   max-width: 820px;
   margin: 0 auto;
 }
@@ -932,6 +1248,7 @@ onBeforeUnmount(() => {
   resize: none;
   outline: none;
   box-shadow: var(--tmb-shadow-sm);
+  box-sizing: border-box;
 }
 
 .ai-chat__input::placeholder {
@@ -974,5 +1291,26 @@ onBeforeUnmount(() => {
   line-height: 1.7;
   color: var(--tmb-text-muted);
   text-align: center;
+}
+
+@media (max-width: 600px) {
+  .ai-chat__bubble--ai {
+    padding: 12px;
+  }
+
+  .ai-chat__image-answer-header {
+    align-items: flex-start;
+    padding: 12px;
+  }
+
+  .ai-chat__confidence {
+    margin-left: 0;
+  }
+
+  .ai-chat__image-answer-summary,
+  .ai-chat__image-answer-results {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
 }
 </style>
