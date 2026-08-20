@@ -129,13 +129,15 @@ module Api
         return render json: { error: "画像サイズが大きすぎます" }, status: :unprocessable_entity if image_bytes.bytesize > MAX_IMAGE_BYTES
 
         history = params[:history].present? ? JSON.parse(params[:history], symbolize_names: true) : []
+        manuals = manuals_for_dummy_search
 
         result = DummyManualSearchAssistant.new.call(
           image_base64: params[:image_base64],
           image_media_type: params[:image_media_type],
           first_message: params[:first_message].to_s,
           history: history,
-          current_message: params[:message].presence
+          current_message: params[:message].presence,
+          manuals: manuals
         )
 
         render json: {
@@ -154,7 +156,74 @@ module Api
         render json: { error: "画像をうまく処理できませんでした", detail: e.message }, status: :bad_gateway
       end
 
+      # POST /api/v1/manuals/chat_search
+      #
+      # ダミー実装（app/services/dummy_manual_chat_search_assistant.rb）。
+      # 本番のベクトル検索（docs/teachme_biz_chatbot_vector_search_plan.md）の代わりに、
+      # 既存マニュアル一覧をClaudeに渡してLLM-as-Judgeで判定する。
+      def chat_search
+        return render json: { error: "質問を入力してください" }, status: :unprocessable_entity if params[:query].blank?
+
+        manuals = manuals_for_dummy_search
+
+        result = DummyManualChatSearchAssistant.new.call(query: params[:query], manuals: manuals)
+
+        render json: {
+          status: result.status,
+          manual_id: result.manual_id,
+          reason: result.reason,
+          message: result.message
+        }
+      rescue KeyError
+        render json: { error: "ANTHROPIC_API_KEY が設定されていません" }, status: :internal_server_error
+      rescue StandardError => e
+        render json: { error: "検索をうまく処理できませんでした", detail: e.message }, status: :bad_gateway
+      end
+
+      # POST /api/v1/manuals/image_annotate
+      #
+      # ダミー実装（app/services/dummy_image_annotation_assistant.rb）。
+      # 実際の画像描画（docs/ Image-Editing.md のSharp相当）はフロントエンドで
+      # SVGオーバーレイとして行う。
+      def image_annotate
+        return render json: { error: "画像が必要です" }, status: :unprocessable_entity unless params[:image_base64].present? && params[:image_media_type].present?
+        return render json: { error: "対応していない画像形式です" }, status: :unprocessable_entity unless ALLOWED_IMAGE_TYPES.include?(params[:image_media_type])
+
+        image_bytes = Base64.decode64(params[:image_base64])
+        return render json: { error: "画像サイズが大きすぎます" }, status: :unprocessable_entity if image_bytes.bytesize > MAX_IMAGE_BYTES
+
+        result = DummyImageAnnotationAssistant.new.call(
+          image_base64: params[:image_base64],
+          image_media_type: params[:image_media_type],
+          step_description: params[:step_description].to_s
+        )
+
+        render json: {
+          annotations: result.annotations.map { |a| a.to_h.compact },
+          reason: result.reason
+        }
+      rescue KeyError
+        render json: { error: "ANTHROPIC_API_KEY が設定されていません" }, status: :internal_server_error
+      rescue StandardError => e
+        render json: { error: "画像をうまく処理できませんでした", detail: e.message }, status: :bad_gateway
+      end
+
       private
+
+      # 画像検索・チャット検索のダミーLLMに渡すマニュアル一覧。
+      # マニュアル本体の説明だけでなく各ステップの内容も含めないと、
+      # 「概要には書かれていないが特定のステップには書かれている内容」を
+      # 正しく判定できない。
+      def manuals_for_dummy_search
+        Manual.includes(:steps).all.map { |m|
+          {
+            id: m.id,
+            title: m.title,
+            description: m.description,
+            steps: m.steps.order(:position).map { |s| { title: s.title, description: s.description } }
+          }
+        }
+      end
 
       def set_manual
         @manual = Manual.find(params[:id])

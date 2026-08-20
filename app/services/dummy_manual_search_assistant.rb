@@ -37,10 +37,18 @@ class DummyManualSearchAssistant
     - 特定はできるが、それが何かを一般名詞で言い切れない
     上記に当てはまらず対象を明確に特定できるときのみ confidence を "high" にする。迷う場合は必ず "low" を選ぶ。confidence が low のときは、断定して候補を出すより clarify で質問することを優先する。
 
-    # マニュアル候補の作り方（ダミー用）
+    # 既存マニュアルとの照合（最優先）
+    画像とあわせて、社内に実在するマニュアル一覧（id・タイトル・説明）が渡されることがあります。渡された場合は、まずこの一覧の中に画像の内容と明確に一致するものがないか確認してください。
+    - 一致するものがある場合: そのマニュアルを最優先の候補にする。画像から対象物を明確に特定できているなら、実在マニュアルとの一致なのでダミー推測より信頼でき、confidence を "high" にして "answer" としてよい。candidates の title は一覧のタイトルをそのまま使い、manual_id にそのidを入れ、reason に「既存マニュアルと一致」である旨を書く。
+    - 一致するものがない場合: 以下の「マニュアル候補の作り方（ダミー用）」に従い、これまで通りダミー推測する。manual_id は null にする。
+    - 「同じ対象物・同じ分野の話題である」というだけでは一致とみなさない。特に2ターン目以降でユーザーが具体的な操作内容を補足してきた場合、その具体的な内容がマニュアルの説明から読み取れる範囲を超えていれば、対象物は同じでも一致させず、無理に "answer" にしない（clarify で聞き直すか、正直に "unknown" にする）。
+      例: 一覧に「電源投入から洗濯完了までの基本操作」という説明のマニュアルがあり、ユーザーが「脱水だけしたい」と補足した場合、脱水単体の操作までは説明に含まれていないと考えられるため、一致させない。
+
+    # マニュアル候補の作り方（ダミー用・一覧に一致がない場合）
     - 候補は「現場によくある業務マニュアルのタイトル」として自然なものを、画像内容から推測して作る（例:「洗濯機の使用方法」「操作パネルの基本操作」）。
     - 実在保証はできないため、reason に「ダミー実装による推測」である旨を必ず含める。
     - タイトルは簡潔に。3〜6語程度の日本語。
+    - manual_id は null にする。
 
     # 出力形式
     必ず次の JSON のみを返す。前後に説明文やマークダウンを付けない。
@@ -50,7 +58,7 @@ class DummyManualSearchAssistant
       "confidence": "high" | "low",
       "keywords": ["画像から読み取った検索用の日本語名詞を3〜6語。読み取れなければ空配列"],
       "candidates": [
-        { "title": "マニュアルタイトル", "reason": "なぜこの候補か。ダミー推測である旨を含める" }
+        { "title": "マニュアルタイトル", "reason": "なぜこの候補か。既存一覧と一致した場合はその旨、しなければダミー推測である旨を含める", "manual_id": "既存一覧と一致した場合はそのid(数値)。一致しなければnull" }
       ],
       "question": "status が clarify のときだけ、ユーザーへの絞り込み質問を1文で。それ以外は空文字",
       "message": "ユーザーに見せる短い自然文。answer なら案内、unknown なら正直に分からない旨"
@@ -68,21 +76,29 @@ class DummyManualSearchAssistant
   # first_message: 最初のターンの補足テキスト（無ければ空文字でよい）
   # history: これまでの往復 [{ role: "user"|"assistant", text: "..." }, ...]（新しいユーザー発言は含めない）
   # current_message: 2ターン目以降、ユーザーが今回入力したテキスト（clarifyへの回答など）
-  def call(image_base64:, image_media_type:, first_message:, history: [], current_message: nil)
-    messages = build_messages(image_base64, image_media_type, first_message, history, current_message)
+  # manuals: 実在するマニュアル一覧 [{ id:, title:, description:, steps: [{ title:, description: }, ...] }, ...]（照合に使う。空配列でもよい）
+  def call(image_base64:, image_media_type:, first_message:, history: [], current_message: nil, manuals: [])
+    messages = build_messages(image_base64, image_media_type, first_message, history, current_message, manuals)
     response_text = request_claude(messages)
     parse_result(response_text)
   end
 
   private
 
-  def build_messages(image_base64, image_media_type, first_message, history, current_message)
+  def build_messages(image_base64, image_media_type, first_message, history, current_message, manuals)
+    manual_list_text = if manuals.present?
+      list = manuals.map { |m| format_manual(m) }.join("\n\n")
+      "\n\n# 既存マニュアル一覧\n#{list}"
+    else
+      ""
+    end
+
     messages = [
       {
         role: "user",
         content: [
           { type: "image", source: { type: "base64", media_type: image_media_type, data: image_base64 } },
-          { type: "text", text: first_message.presence || "この画像に関連する業務マニュアルを教えてください。" }
+          { type: "text", text: (first_message.presence || "この画像に関連する業務マニュアルを教えてください。") + manual_list_text }
         ]
       }
     ]
@@ -108,17 +124,18 @@ class DummyManualSearchAssistant
       messages: messages
     }.to_json
 
-    response = Net::HTTP.start(ENDPOINT.hostname, ENDPOINT.port, use_ssl: true, open_timeout: 15, read_timeout: 15) do |http|
+    response = Net::HTTP.start(ENDPOINT.hostname, ENDPOINT.port, use_ssl: true, open_timeout: 15, read_timeout: 60) do |http|
       http.request(req)
     end
 
     raise "Anthropic API error: #{response.code} #{response.body}" unless response.is_a?(Net::HTTPSuccess)
 
-    JSON.parse(response.body).dig("content", 0, "text")
+    content = JSON.parse(response.body)["content"] || []
+    content.find { |block| block["type"] == "text" }&.fetch("text", nil)
   end
 
   def parse_result(text)
-    json = JSON.parse(text)
+    json = JSON.parse(strip_code_fence(text))
     Result.new(
       status: json["status"],
       confidence: json["confidence"],
@@ -136,5 +153,17 @@ class DummyManualSearchAssistant
       question: "",
       message: "認識結果の解析に失敗しました。もう一度お試しください。"
     )
+  end
+
+  # ClaudeはJSONのみを返すよう指示していても ```json ... ``` で囲んで返すことがあるため剥がす
+  def format_manual(manual)
+    steps_text = (manual[:steps] || []).map { |s| "  - #{s[:title]}: #{s[:description]}" }.join("\n")
+    "id=#{manual[:id]} title=#{manual[:title]} description=#{manual[:description]}\nsteps:\n#{steps_text}"
+  end
+
+  def strip_code_fence(text)
+    return "" if text.nil?
+
+    text.strip.sub(/\A```(?:json)?\s*\n?/, "").sub(/\n?```\z/, "")
   end
 end

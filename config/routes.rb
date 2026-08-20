@@ -4,6 +4,8 @@ Rails.application.routes.draw do
       resources :manuals, only: [:index, :show, :create, :update] do
         collection do
           post :image_search
+          post :chat_search
+          post :image_annotate
         end
         resource :engagement, only: [:show], controller: 'engagement'
         post 'bookmarks/toggle', to: 'engagement#toggle_bookmark'
