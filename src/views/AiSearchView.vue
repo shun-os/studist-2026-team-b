@@ -2,7 +2,7 @@
 import { ref, nextTick, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import AiAtomIcon from '@/components/AiAtomIcon.vue'
-import { getManuals, type ManualSummary } from '@/api/manuals'
+import { getManuals, searchManuals, type ManualSummary } from '@/api/manuals'
 
 interface StructuredField {
   label: string
@@ -106,18 +106,22 @@ const buildStructuredFromManual = (manual: ManualSummary): StructuredAnswer => {
   }
 }
 
-const generateReply = (text: string): Omit<ChatMessage, 'id' | 'role'> => {
+const searchMatches = async (text: string): Promise<ManualSummary[]> => {
+  try {
+    return await searchManuals(text)
+  } catch {
+    return findManualMatches(text)
+  }
+}
+
+const generateReply = async (text: string): Promise<Omit<ChatMessage, 'id' | 'role'>> => {
   const normalized = text.trim()
+  const matches = await searchMatches(normalized)
 
   if (/ルームチェック|room\s*check/i.test(normalized)) {
-    return { structured: roomCheckAnswer, matchedManuals: findManualMatches(normalized) }
+    return { structured: roomCheckAnswer, matchedManuals: matches }
   }
 
-  if (/部屋.*清掃|清掃.*部屋|部屋の清掃/.test(normalized)) {
-    return { notFound: true, text: '申し訳ありません。該当する情報が見つかりませんでした。' }
-  }
-
-  const matches = findManualMatches(normalized)
   if (matches.length > 0) {
     return { structured: buildStructuredFromManual(matches[0]), matchedManuals: matches }
   }
@@ -139,7 +143,7 @@ const submit = async () => {
 
   await new Promise((r) => setTimeout(r, 600))
 
-  const reply = generateReply(text)
+  const reply = await generateReply(text)
   messages.value.push({ id: uid(), role: 'assistant', ...reply })
   sending.value = false
   await scrollToBottom()

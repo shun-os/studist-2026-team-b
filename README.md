@@ -23,6 +23,8 @@
 
 マニュアル / ステップ / タグのモデルと `app/controllers/api/v1/manuals_controller.rb` で API を提供します。
 
+AI検索は Claude API に検索語とマニュアル本文を渡し、関連度順の上位3件を返します。`ANTHROPIC_API_KEY` が未設定の場合は、画面側のキーワード検索へフォールバックします。
+
 ### 検討中の画像編集 PoC
 
 - Amazon S3（元画像・編集済み画像）
