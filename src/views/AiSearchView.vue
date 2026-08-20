@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref, nextTick, computed } from 'vue'
+import { useRouter } from 'vue-router'
 import AiAtomIcon from '@/components/AiAtomIcon.vue'
-import { getManuals, type ManualSummary } from '@/api/manuals'
+import { searchManuals, type ManualSummary } from '@/api/manuals'
 
 interface StructuredField {
   label: string
@@ -22,35 +23,16 @@ interface ChatMessage {
   text?: string
   notFound?: boolean
   structured?: StructuredAnswer
+  matchedManuals?: ManualSummary[]
 }
 
+const router = useRouter()
 const query = ref('')
 const sending = ref(false)
 const messages = ref<ChatMessage[]>([])
 const messagesRef = ref<HTMLElement | null>(null)
-const manuals = ref<ManualSummary[]>([])
 
 const hasMessages = computed(() => messages.value.length > 0)
-
-const roomCheckAnswer: StructuredAnswer = {
-  referenceDate: '2023-11-21',
-  intro: 'ルームチェックについて説明します。',
-  fields: [
-    { label: '所要時間', value: '10分' },
-    { label: '目的', value: '客室のクオリティ担保' },
-    { label: '内容', value: '清掃完了後の客室最終チェック' },
-    {
-      label: '重要事項',
-      value: '清掃のやり直しが必要な場合は、13時までにフロントの清掃担当に指示してください。',
-    },
-  ],
-  stepsTitle: '手順',
-  steps: [
-    '入室前',
-    'ノックを4回する（コンコン、コンコンと2回ずつ）',
-    '室内に客がいないことを確認する',
-  ],
-}
 
 const scrollToBottom = async () => {
   await nextTick()
@@ -60,16 +42,6 @@ const scrollToBottom = async () => {
 }
 
 const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-
-const findManualMatch = (text: string): ManualSummary | undefined => {
-  const q = text.toLowerCase()
-  return manuals.value.find(
-    (m) =>
-      m.title.toLowerCase().includes(q) ||
-      m.description.toLowerCase().includes(q) ||
-      m.tags.some((t) => t.name.toLowerCase().includes(q)),
-  )
-}
 
 const buildStructuredFromManual = (manual: ManualSummary): StructuredAnswer => {
   const date = new Date(manual.updated_at).toISOString().slice(0, 10)
@@ -81,25 +53,27 @@ const buildStructuredFromManual = (manual: ManualSummary): StructuredAnswer => {
       { label: 'フォルダ', value: manual.tags[0]?.name ?? '未分類' },
       { label: 'ステップ数', value: `${manual.step_count}件` },
     ],
-    stepsTitle: '関連マニュアル',
-    steps: [manual.title, '詳細はマニュアルページをご確認ください。'],
+    stepsTitle: 'マニュアルの内容',
+    steps: ['下の検索結果からマニュアルを開くと、手順の詳細を確認できます。'],
   }
 }
 
-const generateReply = (text: string): Omit<ChatMessage, 'id' | 'role'> => {
+const searchMatches = async (text: string): Promise<ManualSummary[] | null> => {
+  try {
+    return await searchManuals(text)
+  } catch {
+    return null
+  }
+}
+
+const generateReply = async (text: string): Promise<Omit<ChatMessage, 'id' | 'role'>> => {
   const normalized = text.trim()
+  const matches = await searchMatches(normalized)
 
-  if (/ルームチェック|room\s*check/i.test(normalized)) {
-    return { structured: roomCheckAnswer }
-  }
+  if (matches === null) return { notFound: true, text: '検索機能を一時的に利用できません。しばらくしてからもう一度お試しください。' }
 
-  if (/部屋.*清掃|清掃.*部屋|部屋の清掃/.test(normalized)) {
-    return { notFound: true, text: '申し訳ありません。該当する情報が見つかりませんでした。' }
-  }
-
-  const matched = findManualMatch(normalized)
-  if (matched) {
-    return { structured: buildStructuredFromManual(matched) }
+  if (matches.length > 0) {
+    return { structured: buildStructuredFromManual(matches[0]), matchedManuals: matches }
   }
 
   return {
@@ -119,7 +93,7 @@ const submit = async () => {
 
   await new Promise((r) => setTimeout(r, 600))
 
-  const reply = generateReply(text)
+  const reply = await generateReply(text)
   messages.value.push({ id: uid(), role: 'assistant', ...reply })
   sending.value = false
   await scrollToBottom()
@@ -133,15 +107,16 @@ const askAnother = () => {
   })
 }
 
-const init = async () => {
-  try {
-    manuals.value = await getManuals()
-  } catch {
-    manuals.value = []
-  }
+const openManual = (id: number) => {
+  router.push(`/manuals/${id}`)
 }
 
-init()
+const formatManualUpdatedAt = (updatedAt: string) => {
+  const date = new Date(updatedAt)
+  if (Number.isNaN(date.getTime())) return ''
+  return `最終更新: ${date.toISOString().slice(0, 10)}`
+}
+
 </script>
 
 <template>
@@ -217,6 +192,25 @@ init()
                   <li v-for="(step, i) in msg.structured.steps" :key="i">{{ step }}</li>
                 </ol>
               </div>
+
+              <section v-if="msg.matchedManuals?.length" class="ai-chat__manual-results">
+                <button
+                  v-for="manual in msg.matchedManuals"
+                  :key="manual.id"
+                  type="button"
+                  class="ai-chat__manual-card"
+                  @click="openManual(manual.id)"
+                >
+                  <span class="ai-chat__manual-thumb">
+                    <img v-if="manual.thumbnail_url" :src="manual.thumbnail_url" :alt="manual.title" />
+                    <v-icon v-else icon="mdi-file-image-outline" size="24" />
+                  </span>
+                  <span class="ai-chat__manual-content">
+                    <span class="ai-chat__manual-title">{{ manual.title }}</span>
+                    <span class="ai-chat__manual-updated">{{ formatManualUpdatedAt(manual.updated_at) }}</span>
+                  </span>
+                </button>
+              </section>
 
               <button type="button" class="ai-chat__another" @click="askAnother">
                 <v-icon icon="mdi-refresh" size="16" />
@@ -477,6 +471,80 @@ init()
 
 .ai-chat__steps li {
   margin-bottom: 4px;
+}
+
+.ai-chat__manual-results {
+  margin: 18px 0 0;
+}
+
+.ai-chat__manual-card {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 10px;
+  padding: 9px 11px;
+  margin-top: 7px;
+  border: 1px solid #dce1e7;
+  border-radius: 7px;
+  background: var(--tmb-surface);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--tmb-duration) var(--tmb-ease),
+    box-shadow var(--tmb-duration) var(--tmb-ease), background var(--tmb-duration) var(--tmb-ease);
+}
+
+.ai-chat__manual-card:hover {
+  border-color: #aeb9c8;
+  background: #fafbfd;
+  box-shadow: var(--tmb-shadow-sm);
+}
+
+.ai-chat__manual-card:focus-visible {
+  outline: 3px solid var(--tmb-blue-soft);
+  outline-offset: 2px;
+}
+
+.ai-chat__manual-thumb {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--tmb-table-header-bg);
+  color: var(--tmb-text-muted);
+}
+
+.ai-chat__manual-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ai-chat__manual-content {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ai-chat__manual-title {
+  overflow: hidden;
+  color: var(--tmb-text);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-chat__manual-updated {
+  color: var(--tmb-text-secondary);
+  font-size: 11px;
 }
 
 .ai-chat__another {

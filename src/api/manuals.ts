@@ -34,12 +34,27 @@ export interface ManualSummary {
   thumbnail_url?: string
 }
 
+export interface ManualSearchResult extends ManualSummary {
+  score: number
+}
+
 export async function getManuals(): Promise<ManualSummary[]> {
   const response = await fetch(`${API_BASE}/manuals`)
   if (!response.ok) {
     throw new Error('Failed to fetch manuals')
   }
   return response.json()
+}
+
+export async function searchManuals(query: string): Promise<ManualSearchResult[]> {
+  const response = await fetch(`${API_BASE}/manuals/search`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query }),
+  })
+  if (!response.ok) throw new Error('Failed to vector search manuals')
+  const payload: { results: ManualSearchResult[] } = await response.json()
+  return payload.results
 }
 
 export async function getManual(id: string): Promise<Manual> {
