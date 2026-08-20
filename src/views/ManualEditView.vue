@@ -383,6 +383,28 @@ const editingImageSrc = computed(() => {
   return undefined
 })
 
+const editingImageTitle = computed(() => {
+  if (editingImageTarget.value === 'cover') return manual.value.title
+  if (typeof editingImageTarget.value === 'number') {
+    return manual.value.steps[editingImageTarget.value]?.title ?? ''
+  }
+  return ''
+})
+
+const editingImageDescription = computed(() => {
+  if (editingImageTarget.value === 'cover') return manual.value.description
+  if (typeof editingImageTarget.value === 'number') {
+    return manual.value.steps[editingImageTarget.value]?.description ?? ''
+  }
+  return ''
+})
+
+const editingImageStepNumber = computed(() => {
+  if (typeof editingImageTarget.value !== 'number') return undefined
+  const index = visibleStepEntries.value.findIndex((item) => item.index === editingImageTarget.value)
+  return index >= 0 ? index + 1 : undefined
+})
+
 const applyImageEdit = (dataUrl: string, file: File) => {
   if (editingImageTarget.value === 'cover') {
     thumbnailPreview.value = dataUrl
@@ -796,6 +818,9 @@ const stepThumb = (index: number): string | undefined => {
       <ImageEditorModal
         v-if="editingImageTarget !== null"
         :image-src="editingImageSrc"
+        :title="editingImageTitle"
+        :description="editingImageDescription"
+        :step-number="editingImageStepNumber"
         @close="closeImageEditor"
         @apply="applyImageEdit"
       />

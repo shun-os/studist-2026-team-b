@@ -1,6 +1,7 @@
 Rails.application.routes.draw do
   namespace :api do
     namespace :v1 do
+      post "manuals/search", to: "manual_search#create"
       resources :manuals, only: [:index, :show, :create, :update, :destroy] do
         member do
           post :duplicate
@@ -12,6 +13,8 @@ Rails.application.routes.draw do
       end
       resources :bookmarks, only: [:index]
       post "studio/analyze", to: "studio#analyze"
+      post "studio/annotate_image", to: "studio#annotate_image"
+      post "studio/annotate_images", to: "studio#annotate_images"
     end
   end
 end

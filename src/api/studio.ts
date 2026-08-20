@@ -139,3 +139,84 @@ export async function saveStudioManual(input: {
   const manual = await response.json()
   return { id: manual.id }
 }
+
+export interface ImageAnnotation {
+  type: string
+  x?: number
+  y?: number
+  width?: number
+  height?: number
+  r?: number
+  text?: string
+  label?: string
+  color?: string
+  from?: number[]
+  to?: number[]
+}
+
+export interface AnnotatedImage {
+  position: number
+  annotations: ImageAnnotation[]
+  image_base64: string
+}
+
+export async function annotateImage(input: {
+  imageBase64: string
+  title?: string
+  description?: string
+  stepNumber?: number
+  instruction?: string
+}): Promise<AnnotatedImage> {
+  const response = await fetch(`${API_BASE}/studio/annotate_image`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      image_base64: input.imageBase64,
+      title: input.title,
+      description: input.description,
+      step_number: input.stepNumber,
+      instruction: input.instruction,
+    }),
+  })
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}))
+    throw new Error(data.error || '画像のAI編集に失敗しました')
+  }
+
+  return response.json()
+}
+
+export async function annotateImages(
+  items: Array<{
+    position: number
+    imageBase64: string
+    title?: string
+    description?: string
+    stepNumber?: number
+  }>,
+  instruction?: string,
+): Promise<AnnotatedImage[]> {
+  const response = await fetch(`${API_BASE}/studio/annotate_images`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      instruction,
+      items: items.map((item) => ({
+        position: item.position,
+        image_base64: item.imageBase64,
+        title: item.title,
+        description: item.description,
+        step_number: item.stepNumber,
+      })),
+    }),
+  })
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}))
+    throw new Error(data.error || '画像のAI編集に失敗しました')
+  }
+
+  const payload = await response.json()
+  return Array.isArray(payload.images) ? payload.images : []
+}

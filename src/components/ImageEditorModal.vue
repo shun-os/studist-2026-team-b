@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { fetchImageAsDataUrl } from '@/utils/imageUrl'
+import { annotateImage } from '@/api/studio'
 
 type Tool =
   | 'brush'
@@ -15,6 +16,9 @@ type Tool =
 
 const props = defineProps<{
   imageSrc?: string
+  title?: string
+  description?: string
+  stepNumber?: number
 }>()
 
 const emit = defineEmits<{
@@ -40,6 +44,7 @@ const canvasRef = ref<HTMLCanvasElement | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const textInputRef = ref<HTMLInputElement | null>(null)
 const localSrc = ref('')
+const originalSrc = ref('')
 const loading = ref(false)
 const loadError = ref('')
 const imageReady = ref(false)
@@ -56,6 +61,10 @@ const textPosition = ref<{ x: number; y: number } | null>(null)
 const textDraft = ref('')
 const canvasWidth = ref(0)
 const canvasHeight = ref(0)
+const aiAnnotating = ref(false)
+const aiInstruction = ref('')
+const aiError = ref('')
+const showAiPanel = ref(false)
 
 const canApply = computed(() => imageReady.value && historyIndex.value >= 0)
 const canUndo = computed(() => historyIndex.value > 0)
@@ -428,6 +437,7 @@ const drawImageToCanvas = (dataUrl: string) => {
 const loadSource = async (src?: string) => {
   if (!src) {
     localSrc.value = ''
+    originalSrc.value = ''
     imageReady.value = false
     loading.value = false
     loadError.value = ''
@@ -441,6 +451,7 @@ const loadSource = async (src?: string) => {
   try {
     const dataUrl = await resolveImageDataUrl(src)
     localSrc.value = dataUrl
+    originalSrc.value = dataUrl
     await nextTick()
     drawImageToCanvas(dataUrl)
   } catch (error) {
@@ -459,6 +470,7 @@ const onFileChange = (event: Event) => {
   reader.onload = (e) => {
     const dataUrl = e.target?.result as string
     localSrc.value = dataUrl
+    originalSrc.value = dataUrl
     nextTick(() => drawImageToCanvas(dataUrl))
   }
   reader.readAsDataURL(file)
@@ -477,6 +489,35 @@ const apply = () => {
     'image/jpeg',
     0.92,
   )
+}
+
+const canvasDataUrl = () => {
+  const canvas = canvasRef.value
+  if (!canvas) return localSrc.value
+  return canvas.toDataURL('image/jpeg', 0.9)
+}
+
+const runAiAnnotate = async () => {
+  if (!imageReady.value || aiAnnotating.value) return
+  aiAnnotating.value = true
+  aiError.value = ''
+  try {
+    const result = await annotateImage({
+      imageBase64: originalSrc.value || canvasDataUrl(),
+      title: props.title,
+      description: props.description,
+      stepNumber: props.stepNumber,
+      instruction: aiInstruction.value,
+    })
+    if (result.image_base64) {
+      localSrc.value = result.image_base64
+      drawImageToCanvas(result.image_base64)
+    }
+  } catch (error) {
+    aiError.value = error instanceof Error ? error.message : 'AI編集に失敗しました'
+  } finally {
+    aiAnnotating.value = false
+  }
 }
 
 const selectTool = (tool: Tool) => {
@@ -518,14 +559,25 @@ onUnmounted(() => {
       <header class="image-editor__head">
         <button type="button" class="image-editor__cancel" @click="emit('close')">キャンセル</button>
         <h2 class="image-editor__title">画像編集</h2>
-        <button
-          type="button"
-          class="image-editor__apply"
-          :disabled="!canApply"
-          @click="apply"
-        >
-          マニュアルに反映
-        </button>
+        <div class="image-editor__head-actions">
+          <button
+            type="button"
+            class="image-editor__ai"
+            :disabled="!imageReady || aiAnnotating"
+            @click="showAiPanel = !showAiPanel"
+          >
+            <v-icon icon="mdi-creation" size="16" />
+            AIで強調
+          </button>
+          <button
+            type="button"
+            class="image-editor__apply"
+            :disabled="!canApply"
+            @click="apply"
+          >
+            マニュアルに反映
+          </button>
+        </div>
       </header>
 
       <div class="image-editor__body">
@@ -574,6 +626,21 @@ onUnmounted(() => {
         </aside>
 
         <section class="image-editor__workspace">
+          <div v-if="showAiPanel" class="image-editor__ai-panel">
+            <p>写真に写っている操作対象だけを囲み・矢印で強調します。写っていない物や指の位置には付けません。</p>
+            <input
+              v-model="aiInstruction"
+              type="text"
+              placeholder="追加指示（任意）例）スタートボタンだけを囲って"
+            />
+            <div class="image-editor__ai-panel-actions">
+              <button type="button" :disabled="aiAnnotating" @click="runAiAnnotate">
+                {{ aiAnnotating ? '生成中...' : '実行' }}
+              </button>
+              <button type="button" @click="showAiPanel = false">閉じる</button>
+            </div>
+            <p v-if="aiError" class="image-editor__ai-error">{{ aiError }}</p>
+          </div>
           <div v-if="showSettings" class="image-editor__settings">
             <label>
               色
@@ -594,7 +661,12 @@ onUnmounted(() => {
             <button type="button" @click="fileInputRef?.click()">画像を差し替え</button>
           </div>
 
-          <div v-if="loading" class="image-editor__status">
+          <div v-if="aiAnnotating" class="image-editor__status image-editor__status--overlay">
+            <v-progress-circular indeterminate color="primary" size="28" />
+            <p>AIが強調箇所を描画しています...</p>
+          </div>
+
+          <div v-else-if="loading" class="image-editor__status">
             <v-progress-circular indeterminate color="primary" size="28" />
             <p>画像を読み込んでいます...</p>
           </div>
@@ -709,8 +781,34 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
-.image-editor__apply {
+.image-editor__head-actions {
   justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.image-editor__ai {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid #c7d2fe;
+  border-radius: 6px;
+  background: #eef2ff;
+  color: #4338ca;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.image-editor__ai:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.image-editor__apply {
   height: 34px;
   padding: 0 16px;
   border: none;
@@ -807,6 +905,66 @@ onUnmounted(() => {
   gap: 12px;
   text-align: center;
   color: #64748b;
+}
+
+.image-editor__status--overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: rgba(232, 237, 242, 0.82);
+}
+
+.image-editor__ai-panel {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 5;
+  width: min(360px, calc(100% - 24px));
+  padding: 12px;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+  font-size: 12px;
+  color: #475569;
+}
+
+.image-editor__ai-panel p {
+  margin: 0 0 8px;
+}
+
+.image-editor__ai-panel input {
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.image-editor__ai-panel-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.image-editor__ai-panel-actions button {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.image-editor__ai-panel-actions button:first-child {
+  background: #4f46e5;
+  border-color: #4f46e5;
+  color: #fff;
+}
+
+.image-editor__ai-error {
+  color: #dc2626;
+  margin-top: 8px !important;
 }
 
 .image-editor__upload {
