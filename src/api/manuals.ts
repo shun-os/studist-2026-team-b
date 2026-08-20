@@ -52,7 +52,7 @@ export async function searchManuals(query: string): Promise<ManualSearchResult[]
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ query }),
   })
-  if (!response.ok) throw new Error('Failed to search manuals with Claude')
+  if (!response.ok) throw new Error('Failed to vector search manuals')
   const payload: { results: ManualSearchResult[] } = await response.json()
   return payload.results
 }

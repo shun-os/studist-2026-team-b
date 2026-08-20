@@ -5,14 +5,14 @@ module Api
 
       def create
         manuals = Manual.includes(:tags, :steps).with_attached_thumbnail.to_a
-        results = ClaudeManualSearch.new(query: params[:query], manuals: manuals).call
+        results = LocalVectorSearch.new(query: params[:query], manuals: manuals).call
         render json: { results: results.map { |result|
           manual = result[:manual]
           { id: manual.id, title: manual.title, description: manual.description, tags: manual.tags,
             updated_at: manual.updated_at, step_count: manual.steps.length,
             thumbnail_url: manual.thumbnail.attached? ? url_for(manual.thumbnail) : nil, score: result[:score] }
         } }
-      rescue ClaudeManualSearch::SearchError => e
+      rescue LocalVectorSearch::SearchError => e
         render json: { error: e.message }, status: :service_unavailable
       end
     end

@@ -2,7 +2,7 @@
 import { ref, nextTick, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import AiAtomIcon from '@/components/AiAtomIcon.vue'
-import { getManuals, searchManuals, type ManualSummary } from '@/api/manuals'
+import { searchManuals, type ManualSummary } from '@/api/manuals'
 
 interface StructuredField {
   label: string
@@ -31,29 +31,8 @@ const query = ref('')
 const sending = ref(false)
 const messages = ref<ChatMessage[]>([])
 const messagesRef = ref<HTMLElement | null>(null)
-const manuals = ref<ManualSummary[]>([])
 
 const hasMessages = computed(() => messages.value.length > 0)
-
-const roomCheckAnswer: StructuredAnswer = {
-  referenceDate: '2023-11-21',
-  intro: 'ルームチェックについて説明します。',
-  fields: [
-    { label: '所要時間', value: '10分' },
-    { label: '目的', value: '客室のクオリティ担保' },
-    { label: '内容', value: '清掃完了後の客室最終チェック' },
-    {
-      label: '重要事項',
-      value: '清掃のやり直しが必要な場合は、13時までにフロントの清掃担当に指示してください。',
-    },
-  ],
-  stepsTitle: '手順',
-  steps: [
-    '入室前',
-    'ノックを4回する（コンコン、コンコンと2回ずつ）',
-    '室内に客がいないことを確認する',
-  ],
-}
 
 const scrollToBottom = async () => {
   await nextTick()
@@ -63,33 +42,6 @@ const scrollToBottom = async () => {
 }
 
 const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-
-const findManualMatches = (text: string): ManualSummary[] => {
-  const normalized = text.trim().toLowerCase()
-  if (!normalized) return []
-
-  const terms = Array.from(
-    new Set([normalized, ...((normalized.match(/[a-z0-9][a-z0-9 ._-]*/g) ?? []))]),
-  ).filter((term) => term.length >= 2)
-
-  return manuals.value
-    .map((manual) => {
-      const title = manual.title.toLowerCase()
-      const description = manual.description.toLowerCase()
-      const tags = manual.tags.map((tag) => tag.name.toLowerCase())
-      const score = terms.reduce((total, term) => {
-        if (title.includes(term)) return total + 3
-        if (description.includes(term) || tags.some((tag) => tag.includes(term))) return total + 1
-        return total
-      }, 0)
-
-      return { manual, score }
-    })
-    .filter(({ score }) => score > 0)
-    .sort((a, b) => b.score - a.score)
-    .map(({ manual }) => manual)
-    .slice(0, 3)
-}
 
 const buildStructuredFromManual = (manual: ManualSummary): StructuredAnswer => {
   const date = new Date(manual.updated_at).toISOString().slice(0, 10)
@@ -106,11 +58,11 @@ const buildStructuredFromManual = (manual: ManualSummary): StructuredAnswer => {
   }
 }
 
-const searchMatches = async (text: string): Promise<ManualSummary[]> => {
+const searchMatches = async (text: string): Promise<ManualSummary[] | null> => {
   try {
     return await searchManuals(text)
   } catch {
-    return findManualMatches(text)
+    return null
   }
 }
 
@@ -118,9 +70,7 @@ const generateReply = async (text: string): Promise<Omit<ChatMessage, 'id' | 'ro
   const normalized = text.trim()
   const matches = await searchMatches(normalized)
 
-  if (/ルームチェック|room\s*check/i.test(normalized)) {
-    return { structured: roomCheckAnswer, matchedManuals: matches }
-  }
+  if (matches === null) return { notFound: true, text: '検索機能を一時的に利用できません。しばらくしてからもう一度お試しください。' }
 
   if (matches.length > 0) {
     return { structured: buildStructuredFromManual(matches[0]), matchedManuals: matches }
@@ -167,15 +117,6 @@ const formatManualUpdatedAt = (updatedAt: string) => {
   return `最終更新: ${date.toISOString().slice(0, 10)}`
 }
 
-const init = async () => {
-  try {
-    manuals.value = await getManuals()
-  } catch {
-    manuals.value = []
-  }
-}
-
-init()
 </script>
 
 <template>
