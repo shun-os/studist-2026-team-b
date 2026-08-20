@@ -2,6 +2,13 @@
 import { ref, nextTick, computed } from 'vue'
 import AiAtomIcon from '@/components/AiAtomIcon.vue'
 import { getManuals, type ManualSummary } from '@/api/manuals'
+import { chatSearch } from '@/api/chatSearch'
+import {
+  searchByImage,
+  fileToBase64,
+  type ImageSearchResult,
+  type ConversationTurn,
+} from '@/api/imageSearch'
 
 interface StructuredField {
   label: string
@@ -22,6 +29,14 @@ interface ChatMessage {
   text?: string
   notFound?: boolean
   structured?: StructuredAnswer
+  imagePreviewUrl?: string
+  imageResult?: ImageSearchResult
+}
+
+interface ImageSearchConversation {
+  imageBase64: string
+  imageMediaType: string
+  history: ConversationTurn[]
 }
 
 const query = ref('')
@@ -29,28 +44,9 @@ const sending = ref(false)
 const messages = ref<ChatMessage[]>([])
 const messagesRef = ref<HTMLElement | null>(null)
 const manuals = ref<ManualSummary[]>([])
+const imageConversation = ref<ImageSearchConversation | null>(null)
 
 const hasMessages = computed(() => messages.value.length > 0)
-
-const roomCheckAnswer: StructuredAnswer = {
-  referenceDate: '2023-11-21',
-  intro: 'ルームチェックについて説明します。',
-  fields: [
-    { label: '所要時間', value: '10分' },
-    { label: '目的', value: '客室のクオリティ担保' },
-    { label: '内容', value: '清掃完了後の客室最終チェック' },
-    {
-      label: '重要事項',
-      value: '清掃のやり直しが必要な場合は、13時までにフロントの清掃担当に指示してください。',
-    },
-  ],
-  stepsTitle: '手順',
-  steps: [
-    '入室前',
-    'ノックを4回する（コンコン、コンコンと2回ずつ）',
-    '室内に客がいないことを確認する',
-  ],
-}
 
 const scrollToBottom = async () => {
   await nextTick()
@@ -60,16 +56,6 @@ const scrollToBottom = async () => {
 }
 
 const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-
-const findManualMatch = (text: string): ManualSummary | undefined => {
-  const q = text.toLowerCase()
-  return manuals.value.find(
-    (m) =>
-      m.title.toLowerCase().includes(q) ||
-      m.description.toLowerCase().includes(q) ||
-      m.tags.some((t) => t.name.toLowerCase().includes(q)),
-  )
-}
 
 const buildStructuredFromManual = (manual: ManualSummary): StructuredAnswer => {
   const date = new Date(manual.updated_at).toISOString().slice(0, 10)
@@ -86,25 +72,51 @@ const buildStructuredFromManual = (manual: ManualSummary): StructuredAnswer => {
   }
 }
 
-const generateReply = (text: string): Omit<ChatMessage, 'id' | 'role'> => {
-  const normalized = text.trim()
-
-  if (/ルームチェック|room\s*check/i.test(normalized)) {
-    return { structured: roomCheckAnswer }
+const generateReply = async (text: string): Promise<Omit<ChatMessage, 'id' | 'role'>> => {
+  try {
+    const result = await chatSearch(text)
+    if (result.status === 'answer' && result.manual_id != null) {
+      const matched = manuals.value.find((m) => m.id === result.manual_id)
+      if (matched) {
+        return { structured: buildStructuredFromManual(matched) }
+      }
+    }
+    return { notFound: true, text: result.message || '申し訳ありません。該当する情報が見つかりませんでした。' }
+  } catch (e) {
+    return {
+      notFound: true,
+      text: e instanceof Error ? e.message : '検索に失敗しました。',
+    }
   }
+}
 
-  if (/部屋.*清掃|清掃.*部屋|部屋の清掃/.test(normalized)) {
-    return { notFound: true, text: '申し訳ありません。該当する情報が見つかりませんでした。' }
-  }
+const continueImageSearch = async (text: string) => {
+  const conv = imageConversation.value
+  if (!conv) return
 
-  const matched = findManualMatch(normalized)
-  if (matched) {
-    return { structured: buildStructuredFromManual(matched) }
-  }
-
-  return {
-    notFound: true,
-    text: '申し訳ありません。該当する情報が見つかりませんでした。',
+  try {
+    const result = await searchByImage({
+      imageBase64: conv.imageBase64,
+      imageMediaType: conv.imageMediaType,
+      firstMessage: '',
+      history: conv.history,
+      message: text,
+    })
+    messages.value.push({ id: uid(), role: 'assistant', imageResult: result })
+    if (result.status === 'clarify') {
+      conv.history.push({ role: 'user', text })
+      conv.history.push({ role: 'assistant', text: JSON.stringify(result) })
+    } else {
+      imageConversation.value = null
+    }
+  } catch (e) {
+    messages.value.push({
+      id: uid(),
+      role: 'assistant',
+      notFound: true,
+      text: e instanceof Error ? e.message : '画像検索に失敗しました。',
+    })
+    imageConversation.value = null
   }
 }
 
@@ -117,12 +129,55 @@ const submit = async () => {
   sending.value = true
   await scrollToBottom()
 
-  await new Promise((r) => setTimeout(r, 600))
+  if (imageConversation.value) {
+    await continueImageSearch(text)
+  } else {
+    const reply = await generateReply(text)
+    messages.value.push({ id: uid(), role: 'assistant', ...reply })
+  }
 
-  const reply = generateReply(text)
-  messages.value.push({ id: uid(), role: 'assistant', ...reply })
   sending.value = false
   await scrollToBottom()
+}
+
+const onFileSelected = async (e: Event) => {
+  const target = e.target as HTMLInputElement
+  const file = target.files?.[0]
+  target.value = ''
+  if (!file || sending.value) return
+
+  const { base64, mediaType } = await fileToBase64(file)
+  const previewUrl = URL.createObjectURL(file)
+
+  messages.value.push({ id: uid(), role: 'user', imagePreviewUrl: previewUrl })
+  sending.value = true
+  await scrollToBottom()
+
+  try {
+    const result = await searchByImage({
+      imageBase64: base64,
+      imageMediaType: mediaType,
+      firstMessage: '',
+      history: [],
+      message: '',
+    })
+    messages.value.push({ id: uid(), role: 'assistant', imageResult: result })
+    imageConversation.value =
+      result.status === 'clarify'
+        ? { imageBase64: base64, imageMediaType: mediaType, history: [{ role: 'assistant', text: JSON.stringify(result) }] }
+        : null
+  } catch (e) {
+    messages.value.push({
+      id: uid(),
+      role: 'assistant',
+      notFound: true,
+      text: e instanceof Error ? e.message : '画像検索に失敗しました。',
+    })
+    imageConversation.value = null
+  } finally {
+    sending.value = false
+    await scrollToBottom()
+  }
 }
 
 const askAnother = () => {
@@ -152,6 +207,10 @@ init()
       <p class="ai-chat__landing-text">マニュアルを調べて、ご質問にお答えします。</p>
 
       <div class="ai-chat__landing-input-wrap">
+        <label class="ai-chat__attach-button" aria-label="画像で調べる">
+          <input type="file" accept="image/jpeg,image/png,image/webp" @change="onFileSelected" />
+          <v-icon icon="mdi-image-outline" size="18" color="#64748b" />
+        </label>
         <input
           v-model="query"
           type="text"
@@ -181,7 +240,15 @@ init()
       <template v-for="msg in messages" :key="msg.id">
         <!-- ユーザー -->
         <div v-if="msg.role === 'user'" class="ai-chat__row ai-chat__row--user">
-          <div class="ai-chat__bubble ai-chat__bubble--user">{{ msg.text }}</div>
+          <div class="ai-chat__bubble ai-chat__bubble--user">
+            <img
+              v-if="msg.imagePreviewUrl"
+              :src="msg.imagePreviewUrl"
+              alt=""
+              class="ai-chat__bubble-image"
+            />
+            <template v-else>{{ msg.text }}</template>
+          </div>
           <span class="ai-chat__avatar ai-chat__avatar--user">
             <v-icon icon="mdi-account" size="18" color="#94a3b8" />
           </span>
@@ -195,7 +262,36 @@ init()
 
           <div class="ai-chat__bubble ai-chat__bubble--ai">
             <!-- 見つからない -->
-            <p v-if="msg.notFound" class="ai-chat__not-found">{{ msg.text }}</p>
+            <template v-if="msg.notFound">
+              <p class="ai-chat__not-found">{{ msg.text }}</p>
+              <router-link to="/manuals" class="ai-chat__fallback-link">
+                <v-icon icon="mdi-book-open-page-variant-outline" size="14" />
+                マニュアル一覧から探す
+              </router-link>
+            </template>
+
+            <!-- 画像検索の結果 -->
+            <template v-else-if="msg.imageResult">
+              <template v-if="msg.imageResult.status === 'answer'">
+                <p v-if="msg.imageResult.confidence === 'low'" class="ai-chat__low-confidence">
+                  確信度が低い参考候補です。
+                </p>
+                <p class="ai-chat__message">{{ msg.imageResult.message }}</p>
+                <ul class="ai-chat__candidates">
+                  <li v-for="(c, i) in msg.imageResult.candidates" :key="i" class="ai-chat__candidate">
+                    <p class="ai-chat__candidate-title">{{ c.title }}</p>
+                    <p class="ai-chat__candidate-reason">{{ c.reason }}</p>
+                  </li>
+                </ul>
+              </template>
+              <template v-else-if="msg.imageResult.status === 'clarify'">
+                <p class="ai-chat__message">{{ msg.imageResult.message }}</p>
+                <p class="ai-chat__question">{{ msg.imageResult.question }}</p>
+              </template>
+              <template v-else>
+                <p class="ai-chat__message ai-chat__message--unknown">{{ msg.imageResult.message }}</p>
+              </template>
+            </template>
 
             <!-- 構造化回答 -->
             <template v-else-if="msg.structured">
@@ -240,11 +336,15 @@ init()
       <!-- 入力欄 -->
       <div class="ai-chat__composer">
         <div class="ai-chat__input-wrap">
+          <label class="ai-chat__attach-button ai-chat__attach-button--composer" aria-label="画像で調べる">
+            <input type="file" accept="image/jpeg,image/png,image/webp" @change="onFileSelected" />
+            <v-icon icon="mdi-image-outline" size="18" color="#64748b" />
+          </label>
           <textarea
             v-model="query"
             class="ai-chat__input"
             rows="1"
-            placeholder="追加の質問を入力してください"
+            :placeholder="imageConversation ? '質問への回答を入力してください' : '追加の質問を入力してください'"
             @keydown.enter.exact.prevent="submit"
           />
           <button
@@ -308,7 +408,7 @@ init()
 .ai-chat__landing-input {
   width: 100%;
   height: 52px;
-  padding: 0 52px 0 18px;
+  padding: 0 52px 0 48px;
   border: 2px solid var(--tmb-blue);
   border-radius: var(--tmb-radius-md);
   background: var(--tmb-surface);
@@ -347,6 +447,38 @@ init()
 .ai-chat__landing-submit:disabled {
   background: #cbd5e1;
   cursor: default;
+}
+
+.ai-chat__attach-button {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background var(--tmb-duration) var(--tmb-ease);
+}
+
+.ai-chat__attach-button:hover {
+  background: var(--tmb-table-header-bg);
+}
+
+.ai-chat__attach-button input {
+  display: none;
+}
+
+.ai-chat__attach-button--composer {
+  left: 8px;
+  top: auto;
+  bottom: 8px;
+  transform: none;
 }
 
 .ai-chat__landing-disclaimer {
@@ -429,7 +561,80 @@ init()
 }
 
 .ai-chat__not-found {
+  margin: 0 0 12px;
+}
+
+.ai-chat__fallback-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: 1px solid var(--tmb-border);
+  border-radius: var(--tmb-radius-pill);
+  background: var(--tmb-surface);
+  font-size: 13px;
+  color: var(--tmb-text-secondary);
+  text-decoration: none;
+  transition: background var(--tmb-duration) var(--tmb-ease);
+}
+
+.ai-chat__fallback-link:hover {
+  background: var(--tmb-table-header-bg);
+  color: var(--tmb-text);
+}
+
+.ai-chat__bubble-image {
+  max-width: 200px;
+  max-height: 160px;
+  border-radius: var(--tmb-radius-sm);
+  display: block;
+}
+
+.ai-chat__message {
+  margin: 0 0 8px;
+}
+
+.ai-chat__message--unknown {
   margin: 0;
+}
+
+.ai-chat__low-confidence {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #b45309;
+}
+
+.ai-chat__question {
+  margin: 0;
+  font-weight: 600;
+}
+
+.ai-chat__candidates {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ai-chat__candidate {
+  padding: 10px 12px;
+  border: 1px solid var(--tmb-border-light);
+  border-radius: var(--tmb-radius-sm);
+  background: var(--tmb-table-header-bg);
+}
+
+.ai-chat__candidate-title {
+  margin: 0 0 4px;
+  font-weight: 600;
+}
+
+.ai-chat__candidate-reason {
+  margin: 0;
+  font-size: 12px;
+  color: var(--tmb-text-secondary);
 }
 
 .ai-chat__ref-note {
@@ -551,7 +756,7 @@ init()
   width: 100%;
   min-height: 48px;
   max-height: 120px;
-  padding: 12px 52px 12px 16px;
+  padding: 12px 52px 12px 48px;
   border: 1px solid var(--tmb-border);
   border-radius: var(--tmb-radius-md);
   background: var(--tmb-surface);
