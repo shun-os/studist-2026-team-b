@@ -236,7 +236,11 @@ onBeforeUnmount(() => {
       <p class="ai-chat__landing-text">マニュアルを調べて、ご質問にお答えします。</p>
 
       <div class="ai-chat__landing-input-wrap">
-        <label class="ai-chat__attach-button" aria-label="画像で調べる">
+        <label
+          class="ai-chat__attach-button"
+          aria-label="画像をアップロードして調べる"
+          title="画像をアップロードして調べる"
+        >
           <input type="file" accept="image/jpeg,image/png,image/webp" @change="onFileSelected" />
           <v-icon icon="mdi-image-outline" size="18" color="#64748b" />
         </label>
@@ -257,6 +261,11 @@ onBeforeUnmount(() => {
           <v-icon icon="mdi-arrow-up" size="18" color="white" />
         </button>
       </div>
+
+      <p class="ai-chat__search-hint">
+        <v-icon icon="mdi-image-outline" size="15" />
+        左の画像アイコンから写真をアップロードして、関連するマニュアルも検索できます。
+      </p>
 
       <p class="ai-chat__landing-disclaimer">
         AIの回答は不正確な情報を表示することがあるため、必要に応じて公式資料やマニュアルをご確認ください。
@@ -392,7 +401,11 @@ onBeforeUnmount(() => {
       <!-- 入力欄 -->
       <div class="ai-chat__composer">
         <div class="ai-chat__input-wrap">
-          <label class="ai-chat__attach-button ai-chat__attach-button--composer" aria-label="画像で調べる">
+          <label
+            class="ai-chat__attach-button ai-chat__attach-button--composer"
+            aria-label="画像をアップロードして調べる"
+            title="画像をアップロードして調べる"
+          >
             <input type="file" accept="image/jpeg,image/png,image/webp" @change="onFileSelected" />
             <v-icon icon="mdi-image-outline" size="18" color="#64748b" />
           </label>
@@ -543,6 +556,17 @@ onBeforeUnmount(() => {
   font-size: 11px;
   line-height: 1.7;
   color: var(--tmb-text-muted);
+}
+
+.ai-chat__search-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 520px;
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--tmb-text-secondary);
 }
 
 .ai-chat__messages {

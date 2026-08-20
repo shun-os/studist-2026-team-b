@@ -8,7 +8,7 @@
 
 1. 各プロンプトをGeminiに1つずつ貼り付けて画像を生成する
 2. 生成された画像を `docs/image_search_test_photos/` に保存する（ファイル名は各プロンプトのコメントに記載）
-3. 実際に画像検索機能（`/manuals/image-search`）にアップロードして、想定シーン通りの`status`/`confidence`になるか確認する
+3. 「AIで調べる」（`/manuals/ai-search`）の画像アイコンからアップロードして、想定シーン通りの`status`/`confidence`になるか確認する
 
 ---
 

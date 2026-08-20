@@ -4,7 +4,6 @@ import ManualView from '@/views/ManualView.vue'
 import ManualEditView from '@/views/ManualEditView.vue'
 import ManualNewView from '@/views/ManualNewView.vue'
 import AiSearchView from '@/views/AiSearchView.vue'
-import ImageSearchView from '@/views/ImageSearchView.vue'
 import ImageEditingView from '@/views/ImageEditingView.vue'
 import ManualBookmarksView from '@/views/ManualBookmarksView.vue'
 import PlaceholderView from '@/views/PlaceholderView.vue'
@@ -23,8 +22,7 @@ const router = createRouter({
     },
     {
       path: '/manuals/image-search',
-      name: 'image-search',
-      component: ImageSearchView,
+      redirect: '/manuals/ai-search',
     },
     {
       path: '/manuals/image-editing',
