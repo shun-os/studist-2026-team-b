@@ -15,6 +15,7 @@ import StepVideoEditorModal, {
 } from '@/components/StepVideoEditorModal.vue'
 import ImageEditorModal from '@/components/ImageEditorModal.vue'
 import {
+  clearAiVideoSession,
   getAiVideoSession,
   updateAiVideoClip,
   type AiVideoSession,
@@ -93,6 +94,7 @@ const onDocumentClick = (event: MouseEvent) => {
 
 onUnmounted(() => {
   window.removeEventListener('click', onDocumentClick)
+  clearAiVideoSession()
 })
 
 const toggleMenu = () => {
@@ -352,6 +354,7 @@ const handleThumbnailChange = (event: Event) => {
     alert('画像ファイルを選択してください')
     return
   }
+  thumbnailFile.value = file
   const reader = new FileReader()
   reader.onload = (e) => {
     thumbnailPreview.value = e.target?.result as string
@@ -431,7 +434,7 @@ const handleStepImageChange = (event: Event) => {
   const reader = new FileReader()
   reader.onload = (e) => {
     const dataUrl = e.target?.result as string
-    stepImages.value[stepIndex] = { file: null, preview: dataUrl }
+    stepImages.value[stepIndex] = { file, preview: dataUrl }
     editingImageTarget.value = stepIndex
   }
   reader.readAsDataURL(file)

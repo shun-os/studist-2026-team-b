@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
-import type { GeneratedStep } from '@/api/studio'
 
 export interface Clip {
   id: string
@@ -30,8 +29,12 @@ const playing = ref(false)
 const currentTime = ref(0)
 const selectedIndex = ref(0)
 const muted = ref(false)
+const editableClips = ref<Clip[]>([])
 
-const selected = computed(() => props.clips[selectedIndex.value] ?? props.clips[0] ?? null)
+const cloneClips = (clips: Clip[]) => clips.map((clip) => ({ ...clip }))
+const selected = computed(
+  () => editableClips.value[selectedIndex.value] ?? editableClips.value[0] ?? null,
+)
 
 const formatClock = (seconds: number) => {
   const safe = Math.max(0, seconds)
@@ -45,7 +48,7 @@ const formatRange = (start: number, end: number) =>
 
 const seekToClip = async (index: number) => {
   selectedIndex.value = index
-  const clip = props.clips[index]
+  const clip = editableClips.value[index]
   const video = videoRef.value
   if (!clip || !video) return
   video.currentTime = clip.start_time
@@ -90,30 +93,30 @@ const onLoaded = () => {
 }
 
 const updateClipText = (index: number, value: string) => {
-  const clip = props.clips[index]
+  const clip = editableClips.value[index]
   if (clip) clip.description = value
 }
 
 const removeClip = (index: number) => {
-  if (props.clips.length <= 1) return
-  props.clips.splice(index, 1)
-  selectedIndex.value = Math.min(index, props.clips.length - 1)
+  if (editableClips.value.length <= 1) return
+  editableClips.value.splice(index, 1)
+  selectedIndex.value = Math.min(index, editableClips.value.length - 1)
 }
 
 const mergeWithNext = (index: number) => {
-  const current = props.clips[index]
-  const next = props.clips[index + 1]
+  const current = editableClips.value[index]
+  const next = editableClips.value[index + 1]
   if (!current || !next) return
   current.end_time = next.end_time
   current.description = [current.description, next.description].filter(Boolean).join('\n')
   current.title = current.title || next.title
-  props.clips.splice(index + 1, 1)
+  editableClips.value.splice(index + 1, 1)
 }
 
 const splitAtCurrent = () => {
   const clip = selected.value
   const video = videoRef.value
-  if (!clip || !video || props.clips.length >= MAX_CLIPS) return
+  if (!clip || !video || editableClips.value.length >= MAX_CLIPS) return
   const t = video.currentTime
   if (t <= clip.start_time + 0.4 || t >= clip.end_time - 0.4) return
 
@@ -127,7 +130,7 @@ const splitAtCurrent = () => {
     thumbnail_base64: clip.thumbnail_base64,
   }
   clip.end_time = t
-  props.clips.splice(index + 1, 0, after)
+  editableClips.value.splice(index + 1, 0, after)
 }
 
 const seekFromTimeline = (event: MouseEvent) => {
@@ -135,7 +138,9 @@ const seekFromTimeline = (event: MouseEvent) => {
   const rect = target.getBoundingClientRect()
   const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width))
   const time = ratio * props.duration
-  const index = props.clips.findIndex((clip) => time >= clip.start_time && time < clip.end_time)
+  const index = editableClips.value.findIndex(
+    (clip) => time >= clip.start_time && time < clip.end_time,
+  )
   if (index >= 0) selectedIndex.value = index
   if (videoRef.value) {
     videoRef.value.currentTime = time
@@ -148,14 +153,18 @@ const timelinePercent = computed(() =>
 )
 
 watch(
-  () => props.clips.length,
+  () => props.clips,
   async () => {
+    editableClips.value = cloneClips(props.clips)
     await nextTick()
-    if (selectedIndex.value >= props.clips.length) {
-      selectedIndex.value = Math.max(0, props.clips.length - 1)
+    if (selectedIndex.value >= editableClips.value.length) {
+      selectedIndex.value = Math.max(0, editableClips.value.length - 1)
     }
   },
+  { immediate: true, deep: true },
 )
+
+const confirmEdits = () => emit('confirm', cloneClips(editableClips.value))
 
 onUnmounted(() => {
   videoRef.value?.pause()
@@ -169,7 +178,7 @@ onUnmounted(() => {
       <h2 class="cutter__title">切り出し位置の調整</h2>
       <div class="cutter__head-right">
         <button type="button" class="cutter__text-btn" @click="emit('reset')">リセット</button>
-        <button type="button" class="cutter__confirm" @click="emit('confirm', clips)">確定</button>
+        <button type="button" class="cutter__confirm" @click="confirmEdits">確定</button>
       </div>
     </header>
 
@@ -193,7 +202,7 @@ onUnmounted(() => {
 
         <div class="cutter__timeline" @click="seekFromTimeline">
           <div
-            v-for="(clip, index) in clips"
+            v-for="(clip, index) in editableClips"
             :key="clip.id"
             class="cutter__tick"
             :class="{ active: index === selectedIndex }"
@@ -222,9 +231,9 @@ onUnmounted(() => {
       </section>
 
       <aside class="cutter__list">
-        <p class="cutter__count">{{ clips.length }}/{{ MAX_CLIPS }}</p>
+        <p class="cutter__count">{{ editableClips.length }}/{{ MAX_CLIPS }}</p>
         <div class="cutter__cards">
-          <template v-for="(clip, index) in clips" :key="clip.id">
+          <template v-for="(clip, index) in editableClips" :key="clip.id">
             <article
               class="cutter__card"
               :class="{ active: index === selectedIndex }"
@@ -245,7 +254,7 @@ onUnmounted(() => {
               </button>
             </article>
             <button
-              v-if="index < clips.length - 1"
+              v-if="index < editableClips.length - 1"
               type="button"
               class="cutter__merge"
               @click="mergeWithNext(index)"

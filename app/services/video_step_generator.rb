@@ -12,7 +12,7 @@ class VideoStepGenerator
     @video_path = video_path
     @prompt = prompt.to_s.strip.presence
     @language = language.to_s.strip.presence || "ja"
-    @split_method = split_method.to_s.strip.presence || "action"
+    @split_method = split_method.to_s.strip == "equal" ? "equal" : "action"
   end
 
   def call
@@ -56,6 +56,8 @@ class VideoStepGenerator
   end
 
   def detect_cut_times(duration)
+    return evenly_divided_cut_times(duration) if @split_method == "equal"
+
     output = `ffmpeg -i #{Shellwords.escape(@video_path)} -filter:v "select='gt(scene,#{SCENE_THRESHOLD})',showinfo" -vsync vfr -f null - 2>&1`
     scene_times = output.scan(/pts_time:([\d.]+)/).flatten.map(&:to_f).uniq.sort
 
@@ -67,16 +69,16 @@ class VideoStepGenerator
       cut_times << time
     end
 
-    if cut_times.size < MIN_STEPS
-      step_count = [[(duration / 8.0).ceil, MIN_STEPS].max, MAX_STEPS].min
-      interval = duration / step_count
-      cut_times = (0...step_count).map { |index| index * interval }
-    elsif cut_times.size > MAX_STEPS
-      interval = duration / MAX_STEPS
-      cut_times = (0...MAX_STEPS).map { |index| index * interval }
-    end
+    return evenly_divided_cut_times(duration) if cut_times.size < MIN_STEPS
+    return evenly_divided_cut_times(duration, MAX_STEPS) if cut_times.size > MAX_STEPS
 
     cut_times
+  end
+
+  def evenly_divided_cut_times(duration, step_count = nil)
+    step_count ||= [[(duration / 8.0).ceil, MIN_STEPS].max, MAX_STEPS].min
+    interval = duration / step_count
+    (0...step_count).map { |index| index * interval }
   end
 
   def build_segments(cut_times, duration)
