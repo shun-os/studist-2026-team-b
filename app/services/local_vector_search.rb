@@ -18,14 +18,18 @@ class LocalVectorSearch
       Rails.root.join("scripts/local-vector-search.mjs").to_s,
       stdin_data: JSON.generate(query: @query, documents: @manuals.map { |manual| document_for(manual) })
     )
-    raise SearchError, stderr.presence || "ベクトル検索に失敗しました" unless status.success?
+    unless status.success?
+      Rails.logger.error("Local vector search failed: #{stderr.presence || stdout}")
+      raise SearchError, "ベクトル検索を利用できません。しばらくしてからもう一度お試しください。"
+    end
 
     JSON.parse(stdout).fetch("results").first(3).filter_map do |result|
       manual = @manuals[result.fetch("index")]
       { manual: manual, score: result.fetch("score") } if manual
     end
   rescue JSON::ParserError, KeyError, SystemCallError => e
-    raise SearchError, "ベクトル検索に失敗しました: #{e.message}"
+    Rails.logger.error("Local vector search failed: #{e.class}: #{e.message}")
+    raise SearchError, "ベクトル検索を利用できません。しばらくしてからもう一度お試しください。"
   end
 
   private

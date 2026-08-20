@@ -4,7 +4,12 @@ module Api
       include Rails.application.routes.url_helpers
 
       def create
-        manuals = Manual.includes(:tags, :steps).with_attached_thumbnail.to_a
+        if params[:query].to_s.strip.blank?
+          render json: { error: "検索語を入力してください" }, status: :bad_request
+          return
+        end
+
+        manuals = Manual.includes(:tags, :steps).to_a
         results = LocalVectorSearch.new(query: params[:query], manuals: manuals).call
         render json: { results: results.map { |result|
           manual = result[:manual]
