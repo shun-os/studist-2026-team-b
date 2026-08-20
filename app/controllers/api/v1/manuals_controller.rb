@@ -122,11 +122,7 @@ module Api
       # 往復（1ターン目の応答以降）、message は今回ユーザーが入力したテキスト
       # （1ターン目では画像に添える補足テキスト、2ターン目以降は絞り込みへの回答）。
       def image_search
-        return render json: { error: "画像が必要です" }, status: :unprocessable_entity unless params[:image_base64].present? && params[:image_media_type].present?
-        return render json: { error: "対応していない画像形式です" }, status: :unprocessable_entity unless ALLOWED_IMAGE_TYPES.include?(params[:image_media_type])
-
-        image_bytes = Base64.decode64(params[:image_base64])
-        return render json: { error: "画像サイズが大きすぎます" }, status: :unprocessable_entity if image_bytes.bytesize > MAX_IMAGE_BYTES
+        return if render_image_validation_error
 
         history = params[:history].present? ? JSON.parse(params[:history], symbolize_names: true) : []
         manuals = manuals_for_dummy_search
@@ -186,11 +182,7 @@ module Api
       # 実際の画像描画（docs/ Image-Editing.md のSharp相当）はフロントエンドで
       # SVGオーバーレイとして行う。
       def image_annotate
-        return render json: { error: "画像が必要です" }, status: :unprocessable_entity unless params[:image_base64].present? && params[:image_media_type].present?
-        return render json: { error: "対応していない画像形式です" }, status: :unprocessable_entity unless ALLOWED_IMAGE_TYPES.include?(params[:image_media_type])
-
-        image_bytes = Base64.decode64(params[:image_base64])
-        return render json: { error: "画像サイズが大きすぎます" }, status: :unprocessable_entity if image_bytes.bytesize > MAX_IMAGE_BYTES
+        return if render_image_validation_error
 
         result = DummyImageAnnotationAssistant.new.call(
           image_base64: params[:image_base64],
@@ -209,6 +201,27 @@ module Api
       end
 
       private
+
+      # image_search / image_annotate 共通の画像バリデーション。
+      # 問題があればレスポンスを描画して truthy を返す（呼び出し側は return if ... で早期returnする）。
+      def render_image_validation_error
+        unless params[:image_base64].present? && params[:image_media_type].present?
+          render json: { error: "画像が必要です" }, status: :unprocessable_entity
+          return true
+        end
+
+        unless ALLOWED_IMAGE_TYPES.include?(params[:image_media_type])
+          render json: { error: "対応していない画像形式です" }, status: :unprocessable_entity
+          return true
+        end
+
+        if Base64.decode64(params[:image_base64]).bytesize > MAX_IMAGE_BYTES
+          render json: { error: "画像サイズが大きすぎます" }, status: :unprocessable_entity
+          return true
+        end
+
+        false
+      end
 
       # 画像検索・チャット検索のダミーLLMに渡すマニュアル一覧。
       # マニュアル本体の説明だけでなく各ステップの内容も含めないと、

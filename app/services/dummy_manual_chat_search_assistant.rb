@@ -93,6 +93,7 @@ class DummyManualChatSearchAssistant
       message: json["message"].to_s
     )
   rescue JSON::ParserError
+    Rails.logger.warn("[DummyManualChatSearchAssistant] Claude応答のJSON解析に失敗: #{text.inspect}")
     Result.new(
       status: "unknown",
       manual_id: nil,
@@ -105,6 +106,9 @@ class DummyManualChatSearchAssistant
   def strip_code_fence(text)
     return "" if text.nil?
 
-    text.strip.sub(/\A```(?:json)?\s*\n?/, "").sub(/\n?```\z/, "")
+    cleaned = text.strip.sub(/\A```(?:json)?\s*\n?/, "").sub(/\n?```\z/, "")
+    # 指示を守らずJSONの前後に説明文を付けて返すことがあるため、
+    # 最初の { から最後の } までを抜き出す
+    cleaned[/\{.*\}/m] || cleaned
   end
 end
