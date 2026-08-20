@@ -17,6 +17,14 @@ FileUtils.chdir APP_ROOT do
   system! "gem install bundler --conservative"
   system("bundle check") || system!("bundle install")
 
+  puts "\n== Copying environment file =="
+  unless File.exist?(".env")
+    if File.exist?(".env.example")
+      FileUtils.cp ".env.example", ".env"
+      puts "Created .env from .env.example (set ANTHROPIC_API_KEY for studio AI)"
+    end
+  end
+
   # puts "\n== Copying sample files =="
   # unless File.exist?("config/database.yml")
   #   FileUtils.cp "config/database.yml.sample", "config/database.yml"

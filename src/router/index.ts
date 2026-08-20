@@ -14,7 +14,7 @@ const router = createRouter({
   routes: [
     {
       path: '/',
-      redirect: '/manuals/ai-search',
+      redirect: '/manuals',
     },
     {
       path: '/manuals/ai-search',
@@ -55,6 +55,10 @@ const router = createRouter({
       path: '/manuals',
       name: 'manual-list',
       component: ManualListView,
+    },
+    {
+      path: '/studio',
+      redirect: { path: '/manuals/new', query: { source: 'ai-video' } },
     },
     { path: '/portal', component: PlaceholderView },
     { path: '/training', component: PlaceholderView },

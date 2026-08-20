@@ -4,7 +4,7 @@ module Api
   module V1
     class ManualsController < ApplicationController
       include Rails.application.routes.url_helpers
-      before_action :set_manual, only: [:show, :update]
+      before_action :set_manual, only: [:show, :update, :destroy, :duplicate]
 
       ALLOWED_IMAGE_TYPES = %w[image/jpeg image/png image/webp].freeze
       MAX_IMAGE_BYTES = 5 * 1024 * 1024 # 5MB
@@ -30,23 +30,9 @@ module Api
         @manual = Manual.new(manual_params)
         
         if @manual.save
-          render json: {
-            id: @manual.id,
-            title: @manual.title,
-            description: @manual.description,
-            tags: @manual.tags,
-            steps: @manual.steps.map { |step|
-              {
-                id: step.id,
-                title: step.title,
-                description: step.description,
-                position: step.position,
-                image_url: step.image.attached? ? url_for(step.image) : nil
-              }
-            },
-            updated_at: @manual.updated_at,
-            thumbnail_url: @manual.thumbnail.attached? ? url_for(@manual.thumbnail) : nil
-          }, status: :created
+          attach_step_images_on_create
+
+          render json: manual_json(@manual), status: :created
         else
           render json: { errors: @manual.errors.full_messages }, status: :unprocessable_entity
         end
@@ -54,23 +40,7 @@ module Api
 
       # GET /api/v1/manuals/:id
       def show
-        render json: {
-          id: @manual.id,
-          title: @manual.title,
-          description: @manual.description,
-          tags: @manual.tags,
-          steps: @manual.steps.map { |step|
-            {
-              id: step.id,
-              title: step.title,
-              description: step.description,
-              position: step.position,
-              image_url: step.image.attached? ? url_for(step.image) : nil
-            }
-          },
-          updated_at: @manual.updated_at,
-          thumbnail_url: @manual.thumbnail.attached? ? url_for(@manual.thumbnail) : nil
-        }
+        render json: manual_json(@manual)
       end
 
       # PATCH/PUT /api/v1/manuals/:id
@@ -92,23 +62,7 @@ module Api
             end
           end
           
-          render json: {
-            id: @manual.id,
-            title: @manual.title,
-            description: @manual.description,
-            tags: @manual.tags,
-            steps: @manual.steps.map { |step|
-              {
-                id: step.id,
-                title: step.title,
-                description: step.description,
-                position: step.position,
-                image_url: step.image.attached? ? url_for(step.image) : nil
-              }
-            },
-            updated_at: @manual.updated_at,
-            thumbnail_url: @manual.thumbnail.attached? ? url_for(@manual.thumbnail) : nil
-          }
+          render json: manual_json(@manual)
         else
           render json: { errors: @manual.errors.full_messages }, status: :unprocessable_entity
         end
@@ -200,6 +154,40 @@ module Api
         render json: { error: "画像をうまく処理できませんでした", detail: e.message }, status: :bad_gateway
       end
 
+      # DELETE /api/v1/manuals/:id
+      def destroy
+        @manual.destroy!
+        head :no_content
+      end
+
+      # POST /api/v1/manuals/:id/duplicate
+      def duplicate
+        copy = nil
+
+        Manual.transaction do
+          copy = Manual.create!(
+            title: duplicate_title(@manual.title),
+            description: @manual.description,
+            tag_ids: @manual.tag_ids
+          )
+
+          copy.thumbnail.attach(@manual.thumbnail.blob) if @manual.thumbnail.attached?
+
+          @manual.steps.each do |step|
+            new_step = copy.steps.create!(
+              title: step.title,
+              description: step.description,
+              position: step.position
+            )
+            new_step.image.attach(step.image.blob) if step.image.attached?
+          end
+        end
+
+        render json: manual_json(copy.reload), status: :created
+      rescue ActiveRecord::RecordInvalid => e
+        render json: { errors: e.record.errors.full_messages }, status: :unprocessable_entity
+      end
+
       private
 
       # image_search / image_annotate 共通の画像バリデーション。
@@ -238,10 +226,52 @@ module Api
         }
       end
 
+      def duplicate_title(title)
+        base = title.to_s.strip
+        suffix = "のコピー"
+        max_length = 50
+        candidate = "#{base}#{suffix}"
+        return candidate if candidate.length <= max_length
+
+        trimmed_base = base[0, max_length - suffix.length]
+        "#{trimmed_base}#{suffix}"
+      end
+
+      def manual_json(manual)
+        {
+          id: manual.id,
+          title: manual.title,
+          description: manual.description,
+          tags: manual.tags,
+          steps: manual.steps.map { |step|
+            {
+              id: step.id,
+              title: step.title,
+              description: step.description,
+              position: step.position,
+              image_url: step.image.attached? ? url_for(step.image) : nil
+            }
+          },
+          updated_at: manual.updated_at,
+          thumbnail_url: manual.thumbnail.attached? ? url_for(manual.thumbnail) : nil
+        }
+      end
+
       def set_manual
-        @manual = Manual.find(params[:id])
+        @manual = Manual.includes(:tags, :steps).with_attached_thumbnail.find(params[:id])
       rescue ActiveRecord::RecordNotFound
         render json: { error: 'Manual not found' }, status: :not_found
+      end
+
+      def attach_step_images_on_create
+        return unless params[:step_images].present?
+
+        params[:step_images].each do |position, image|
+          step = @manual.steps.find_by(position: position.to_i)
+          next unless step && image.present? && image != "null"
+
+          step.image.attach(image)
+        end
       end
 
       def manual_params
