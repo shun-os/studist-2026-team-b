@@ -8,10 +8,7 @@ const route = useRoute()
 
 // マニュアル閲覧・編集は専用フルスクリーンレイアウト
 const isFullPageView = computed(
-  () =>
-    route.name === 'manual' ||
-    route.name === 'manual-edit' ||
-    route.name === 'manual-new',
+  () => route.name === 'manual' || route.name === 'manual-edit',
 )
 </script>
 

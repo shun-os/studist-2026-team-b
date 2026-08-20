@@ -205,3 +205,22 @@ export async function updateManual(
     return response.json()
   }
 }
+
+export async function deleteManual(id: string): Promise<void> {
+  const response = await fetch(`${API_BASE}/manuals/${id}`, {
+    method: 'DELETE',
+  })
+  if (!response.ok) {
+    throw new Error('Failed to delete manual')
+  }
+}
+
+export async function duplicateManual(id: string): Promise<Manual> {
+  const response = await fetch(`${API_BASE}/manuals/${id}/duplicate`, {
+    method: 'POST',
+  })
+  if (!response.ok) {
+    throw new Error('Failed to duplicate manual')
+  }
+  return response.json()
+}
