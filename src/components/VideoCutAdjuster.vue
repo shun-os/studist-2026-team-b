@@ -178,7 +178,7 @@ onUnmounted(() => {
       <h2 class="cutter__title">切り出し位置の調整</h2>
       <div class="cutter__head-right">
         <button type="button" class="cutter__text-btn" @click="emit('reset')">リセット</button>
-        <button type="button" class="cutter__confirm" @click="confirmEdits">確定</button>
+        <button type="button" class="cutter__confirm" @click.stop="confirmEdits">確定</button>
       </div>
     </header>
 
