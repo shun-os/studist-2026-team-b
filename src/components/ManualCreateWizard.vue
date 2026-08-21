@@ -39,6 +39,7 @@ const uploadProgress = ref(0)
 const errorMessage = ref('')
 const saving = ref(false)
 const annotatingImages = ref(false)
+const proposalActionsReady = ref(false)
 
 const analysis = ref<StudioAnalysisResult | null>(null)
 const originalClips = ref<Clip[]>([])
@@ -114,7 +115,11 @@ const goBack = () => {
   errorMessage.value = ''
   if (step.value === 'ai-menu') step.value = 'folder'
   else if (step.value === 'video') step.value = 'ai-menu'
-  else if (step.value === 'proposal') step.value = 'trim'
+  else if (step.value === 'proposal') {
+    proposalActionsReady.value = false
+    annotatingImages.value = false
+    step.value = 'trim'
+  }
   else if (step.value === 'manual') step.value = 'folder'
 }
 
@@ -181,7 +186,19 @@ const resetClips = () => {
 
 const confirmCuts = (nextClips: Clip[]) => {
   clips.value = nextClips
-  step.value = 'proposal'
+  annotatingImages.value = false
+  proposalActionsReady.value = false
+  // 確定クリックが直後の「一括AI強調」へ貫通しないよう、画面切替を次フレームまで遅らせる
+  window.setTimeout(() => {
+    step.value = 'proposal'
+    window.setTimeout(() => {
+      proposalActionsReady.value = true
+    }, 250)
+  }, 0)
+}
+
+const startBulkAiAnnotate = () => {
+  if (!proposalActionsReady.value || annotatingImages.value || saving.value) return
   void annotateClipImages()
 }
 
@@ -280,7 +297,7 @@ const formatRange = (start: number, end: number) =>
         :generating="aiGenerating"
         @cancel="step = 'video'"
         @reset="resetClips"
-        @confirm="confirmCuts"
+        @confirm.stop="confirmCuts"
       />
 
       <div
@@ -476,17 +493,17 @@ const formatRange = (start: number, end: number) =>
             <button
               type="button"
               class="wizard-btn wizard-btn--outline-ai"
-              :disabled="annotatingImages || saving"
-              @click="annotateClipImages"
+              :disabled="!proposalActionsReady || annotatingImages || saving"
+              @click.stop="startBulkAiAnnotate"
             >
               <AiAtomIcon :size="16" />
-              {{ annotatingImages ? '画像を強調中...' : 'AIで画像を強調' }}
+              {{ annotatingImages ? '画像を強調中...' : '一括AI強調' }}
             </button>
             <button
               type="button"
               class="wizard-btn wizard-btn--primary"
-              :disabled="saving || annotatingImages"
-              @click="saveVideoManual"
+              :disabled="!proposalActionsReady || saving || annotatingImages"
+              @click.stop="saveVideoManual"
             >
               マニュアル作成
             </button>
